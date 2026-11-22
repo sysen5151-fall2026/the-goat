@@ -13,7 +13,7 @@ import { effectiveInterests } from "@/lib/nyc-hashtags";
 import { queryLocalIndexIds } from "@/lib/ch10-local-index-client";
 import { nycPlanRequestSchema } from "@/lib/nyc-plan-contract";
 import { planWithResolvedCandidates, rankedPlaces, resolveCandidatesWithRealtimeFallback } from "@/lib/nyc-planner";
-import { NYC_POI_DATA_VERSION } from "@/lib/nyc-places";
+import { NYC_CATALOG_RELEASE, NYC_POI_DATA_VERSION } from "@/lib/nyc-places";
 import { validateItineraryRoute } from "@/lib/nyc-routing";
 import type { Itinerary, PlanRequest } from "@/lib/nyc-types";
 
@@ -32,6 +32,8 @@ function logPlanEvent(event: string, detail: Record<string, string | number | bo
 function versions(modelVersionId: string) {
   return {
     dataVersionId: NYC_POI_DATA_VERSION,
+    catalogReleaseId: NYC_CATALOG_RELEASE.releaseId,
+    catalogSha256: NYC_CATALOG_RELEASE.sha256,
     promptVersionId: WAYLY_PLANNER_PROMPT_VERSION,
     modelVersionId,
     runtimeVersion: WAYLY_PLANNER_RUNTIME_VERSION,

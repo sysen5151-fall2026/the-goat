@@ -67,4 +67,16 @@ The build validates that the application routes compile. It does not establish l
 
 [`data/nyc-poi-v1.json`](./data/nyc-poi-v1.json) is the single catalog used by the current planner. All 340 published records have a source URL (a few building exteriors cite Wikipedia), a reviewed-on date, a USD planning allowance, coordinates, access notes, and a detail-image field.
 
+The retained JSON store now has a release gate: `npm run dev` and `npm run build`
+verify the catalog and `data/nyc-catalog-release.json` before starting. Any data
+change requires source review and matching release metadata. Restart the dev
+server after catalog edits. The planning API reports the bundle's release ID and
+fingerprint in `versions`; live Geoapify listings remain separate.
+
+Run `npm run test:catalog`, `npm run test:risk` and `npm run build` for the release
+checks. With the current lockfile, use `npm ci --legacy-peer-deps` for a clean
+install. See [the storage decision](docs/ADR-001-bundled-json-catalog.md) and
+[its verification record](docs/LAB11_VERIFICATION.md) for the measured trade,
+release/restore procedure and test boundaries.
+
 See [`docs/README.md`](./docs/README.md) for the NYC MVP documentation index.
