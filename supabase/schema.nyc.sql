@@ -20,9 +20,17 @@ create table if not exists public.nyc_itineraries (
   title text not null check (char_length(title) between 1 and 200),
   plan_mode text,
   itinerary_json jsonb not null,
-  created_at timestamptz not null default now()
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
 );
 create index if not exists nyc_itineraries_user_created_idx on public.nyc_itineraries (user_id, created_at desc);
+-- updated_at for databases created before saved-plan management
+-- (same as supabase/migrations/2026-11-23-saved-plans-manage.sql). Rename sets it; backfill = created_at.
+alter table public.nyc_itineraries add column if not exists updated_at timestamptz;
+update public.nyc_itineraries set updated_at = created_at where updated_at is null;
+alter table public.nyc_itineraries alter column updated_at set default now();
+alter table public.nyc_itineraries alter column updated_at set not null;
+create index if not exists nyc_itineraries_user_updated_idx on public.nyc_itineraries (user_id, updated_at desc);
 
 create table if not exists public.nyc_user_preferences (
   user_id uuid primary key references auth.users(id) on delete cascade,

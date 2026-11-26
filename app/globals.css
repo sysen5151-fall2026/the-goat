@@ -227,9 +227,10 @@ body {
 .maplibregl-ctrl-attrib.maplibregl-compact {
   background: rgb(255 255 255 / 0.85);
 }
-/* Keep map attribution visible above the overlapping itinerary sheet */
+/* Itinerary map: the bottom edge holds the sheet and the trip chips, so the attribution sits under the top buttons */
 .wayly-map-sheet .maplibregl-ctrl-bottom-left {
-  bottom: 34px;
+  top: 66px;
+  bottom: auto;
 }
 
 /* Planning screen: steps slide in, checkmarks pop */

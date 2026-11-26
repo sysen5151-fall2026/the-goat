@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { Binoculars, Building2, Drama, FlaskConical, Hourglass, Landmark, Leaf, Library, MapPin, Palette, Smile, Utensils, Waves } from "lucide-react";
+import { Binoculars, Building2, Coffee, Drama, FlaskConical, Hourglass, Landmark, Leaf, Library, MapPin, Palette, ShoppingBag, Smile, Utensils, Waves } from "lucide-react";
 import type { NycPlace } from "@/lib/nyc-types";
 
 /**
@@ -47,15 +47,19 @@ const categoryArt: Record<string, { icon: typeof MapPin; from: string; to: strin
   park: { icon: Leaf, from: "#3f7d4f", to: "#b9d8b0" },
   waterfront: { icon: Waves, from: "#1f5f7a", to: "#9fd0dc" },
   food: { icon: Utensils, from: "#c66230", to: "#e2be8c" },
+  coffee: { icon: Coffee, from: "#79513e", to: "#d8b08a" },
+  library: { icon: Library, from: "#31586c", to: "#9bb9bc" },
+  shopping: { icon: ShoppingBag, from: "#594965", to: "#c8a9bd" },
 };
 
-export function CategoryArt({ category, className = "" }: { category?: string; className?: string }) {
+/** `iconPosition="corner"` keeps the icon clear of text laid over the image (hero cards with a title). */
+export function CategoryArt({ category, className = "", iconPosition = "center" }: { category?: string; className?: string; iconPosition?: "center" | "corner" }) {
   const art = categoryArt[category ?? ""] ?? { icon: MapPin, from: "#185e56", to: "#e3f0ea" };
   const Icon = art.icon;
-  return <span aria-hidden="true" className={`relative grid size-full place-items-center overflow-hidden ${className}`} style={{ background: `linear-gradient(135deg, ${art.from}, ${art.to})` }}>
+  return <span aria-hidden="true" className={`relative grid size-full overflow-hidden ${iconPosition === "corner" ? "content-start justify-items-end p-4" : "place-items-center"} ${className}`} style={{ background: `linear-gradient(135deg, ${art.from}, ${art.to})` }}>
     <span className="absolute -right-6 -top-6 size-24 rounded-full bg-white/10" />
     <span className="absolute -bottom-8 -left-4 size-20 rounded-full bg-white/10" />
-    <Icon className="relative size-[38%] max-h-14 max-w-14 text-white/90" strokeWidth={1.6} />
+    <Icon className={`relative text-white/90 ${iconPosition === "corner" ? "size-9" : "size-[38%] max-h-14 max-w-14"}`} strokeWidth={1.6} />
   </span>;
 }
 
@@ -89,15 +93,15 @@ export function usePlaceImage(place: Pick<NycPlace, "imageUrl" | "imageCreditUrl
   return { image: resolved, pending, onError };
 }
 
-export function PlaceImage({ place, alt = "", width = 640, className = "", imgClassName = "" }: { place: NycPlace; alt?: string; width?: number; className?: string; imgClassName?: string }) {
-  return <PlaceImageView state={usePlaceImage(place, width)} category={place.interests[0]} alt={alt} className={className} imgClassName={imgClassName} />;
+export function PlaceImage({ place, alt = "", width = 640, className = "", imgClassName = "", fallbackIcon = "center" }: { place: NycPlace; alt?: string; width?: number; className?: string; imgClassName?: string; fallbackIcon?: "center" | "corner" }) {
+  return <PlaceImageView state={usePlaceImage(place, width)} category={place.interests[0]} alt={alt} className={className} imgClassName={imgClassName} fallbackIcon={fallbackIcon} />;
 }
 
-export function PlaceImageView({ state, category, alt = "", className = "", imgClassName = "" }: { state: ReturnType<typeof usePlaceImage>; category?: string; alt?: string; className?: string; imgClassName?: string }) {
+export function PlaceImageView({ state, category, alt = "", className = "", imgClassName = "", fallbackIcon = "center" }: { state: ReturnType<typeof usePlaceImage>; category?: string; alt?: string; className?: string; imgClassName?: string; fallbackIcon?: "center" | "corner" }) {
   const { image, pending, onError } = state;
   return <span className={`block overflow-hidden bg-sage ${className}`}>
     {image
       ? <img key={image.src} src={image.src} alt={alt} loading="lazy" referrerPolicy="no-referrer" onError={onError} className={`absolute inset-0 size-full object-cover text-transparent ${imgClassName}`} />
-      : pending ? <span className="absolute inset-0 animate-pulse bg-sage" /> : <span className="absolute inset-0"><CategoryArt category={category} /></span>}
+      : pending ? <span className="absolute inset-0 animate-pulse bg-sage" /> : <span className="absolute inset-0"><CategoryArt category={category} iconPosition={fallbackIcon} /></span>}
   </span>;
 }

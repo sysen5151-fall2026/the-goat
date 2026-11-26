@@ -7,12 +7,12 @@
 /**
  * Interest tags — the one list shared by the planner UI, request validation,
  * candidate filtering and the catalog. Two kinds, chosen not to overlap:
- * - place type: landmark, museum, park, waterfront, food
+ * - place type: landmark, museum, park, waterfront, food, coffee, library, shopping
  * - theme: views, architecture, history, art, science, performance, family
  * A record carries 1–4 tags; the first is its primary type (labels, durations).
  */
 export const PLACE_CATEGORIES = [
-  "landmark", "museum", "park", "waterfront", "food",
+  "landmark", "museum", "park", "waterfront", "food", "coffee", "library", "shopping",
   "views", "architecture", "history", "art", "science", "performance", "family",
 ] as const;
 export type PlaceCategory = (typeof PLACE_CATEGORIES)[number];
@@ -22,6 +22,19 @@ export type PlaceInterest = PlaceCategory;
 export type TransportPreference = "smart" | "public_transit" | "taxi" | "walk";
 
 export type WeekdayCode = "mon" | "tue" | "wed" | "thu" | "fri" | "sat" | "sun";
+
+/** Whether a visit happens mostly indoors — drives the weather preference. */
+export type PlaceSetting = "indoor" | "outdoor" | "mixed";
+
+/** One opening interval in New York local time, 24h "HH:MM"; close may be "24:00". Overnight spans are split at midnight. */
+export type OpeningInterval = { open: string; close: string };
+
+/**
+ * Regular weekly hours, recorded only when verified from a source.
+ * A weekday key with [] = closed that day. A missing weekday key = unknown for that day.
+ * The whole field missing = hours unknown (never treated as "always open").
+ */
+export type OpeningHours = Partial<Record<WeekdayCode, OpeningInterval[]>>;
 
 /**
  * How a planning allowance must be multiplied for the travelling party.
@@ -75,6 +88,14 @@ export type NycPlace = {
    * list means "no known fixed closing day", not "open every day".
    */
   closedWeekdays?: WeekdayCode[];
+  /** Verified regular weekly hours (see OpeningHours). */
+  openingHours?: OpeningHours;
+  /** Page the hours were read from (often the same as sourceUrl). */
+  hoursSourceUrl?: string;
+  /** YYYY-MM-DD the hours were checked. */
+  hoursReviewedOn?: string;
+  /** Indoor / outdoor / mixed visit; when missing, code derives it from the primary interest. */
+  setting?: PlaceSetting;
   dataOrigin?: PlaceDataOrigin;
   address?: string;
 };
@@ -103,6 +124,8 @@ export type PlanAdjustment = {
 export type PlanRequest = {
   cityCode: "nyc";
   date: string;
+  /** Optional user-chosen NYC local start time. When absent, intent and duration set the default. */
+  startTime?: string;
   duration: "half_day" | "full_day";
   durationHours?: number;
   partySize: number;
@@ -113,7 +136,23 @@ export type PlanRequest = {
   walkingPreference: "easy" | "balanced" | "active";
   dining: "no_preference" | "vegetarian" | "coffee" | "local";
   accessibility: boolean;
+  /** auto = use the forecast; prefer_indoor = always favour indoor stops; ignore = no weather effect. Default auto. */
+  weatherPreference?: "auto" | "prefer_indoor" | "ignore";
   adjustment?: PlanAdjustment;
+};
+
+/** Forecast snapshot attached to a plan (Open-Meteo, no key). Planning estimate only. */
+export type WeatherSummary = {
+  source: "open-meteo";
+  date: string;
+  fetchedAt: string;
+  condition: "clear" | "cloudy" | "rain" | "snow" | "storm" | "unknown";
+  precipitationProbabilityMax: number | null;
+  temperatureMaxC: number | null;
+  temperatureMinC: number | null;
+  /** True when the planner treated the day as wet (rain/snow/storm or precipitation probability ≥ 50%). */
+  wet: boolean;
+  note: string;
 };
 
 export type ItineraryStop = {
@@ -130,6 +169,10 @@ export type ItineraryStop = {
   sourceName: string;
   sourceUrl: string;
   dataOrigin: PlaceDataOrigin;
+  /** Hours check for this stop's arrival→departure window: within_hours, unknown (no verified hours), or outside (should never be planned). */
+  hoursStatus?: "within_hours" | "unknown";
+  /** Short display text, e.g. "Open 10:00–17:30 today (checked 2026-11-23)". */
+  hoursNote?: string;
   /** Snapshot of the place, so live listings render without a catalog lookup. */
   place: NycPlace;
 };
@@ -176,6 +219,10 @@ export type Itinerary = {
   /** geoapify = every leg street-routed, partial = some legs, estimate = straight-line only. */
   routeSource?: "geoapify" | "partial" | "estimate";
   adjustmentPreservation?: AdjustmentPreservation;
+  /** Forecast used for this plan, when available. */
+  weather?: WeatherSummary;
+  /** Original inputs needed to reopen, adjust and share a saved trip accurately. */
+  requestSnapshot?: Omit<PlanRequest, "adjustment">;
 };
 
 export type PlanMode = "ai_structured" | "controlled_fallback" | "insufficient_information";

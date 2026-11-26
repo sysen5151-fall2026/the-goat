@@ -7,7 +7,7 @@ import { PLACE_CATEGORIES, type PlaceCategory } from "@/lib/nyc-types";
  * the planner filters on. Unknown #words are ignored, not guessed.
  */
 export const TAG_LABELS: Record<PlaceCategory, string> = {
-  landmark: "landmarks", museum: "museums", park: "parks", waterfront: "waterfront", food: "food",
+  landmark: "landmarks", museum: "museums", park: "parks", waterfront: "waterfront", food: "food", coffee: "coffee", library: "libraries", shopping: "shopping",
   views: "views", architecture: "architecture", history: "history", art: "art",
   science: "science", performance: "shows", family: "family",
 };
@@ -19,7 +19,10 @@ const TAG_ALIASES: Record<string, PlaceCategory> = {
   park: "park", parks: "park", garden: "park", gardens: "park", nature: "park", outdoors: "park",
   waterfront: "waterfront", water: "waterfront", beach: "waterfront", beaches: "waterfront", river: "waterfront", harbor: "waterfront",
   food: "food", foodie: "food", eat: "food", eats: "food", restaurants: "food", restaurant: "food", dining: "food",
-  coffee: "food", cafe: "food", dessert: "food", desserts: "food", lunch: "food", dinner: "food", brunch: "food", snack: "food", snacks: "food", pizza: "food",
+  coffee: "coffee", cafe: "coffee", cafes: "coffee", library: "library", libraries: "library",
+  shopping: "shopping", shop: "shopping", shops: "shopping", bookstore: "shopping", bookstores: "shopping", markets: "shopping",
+  dessert: "food", desserts: "food", bakery: "food", bakeries: "food", pastry: "food", gelato: "food", lunch: "food", dinner: "food", brunch: "food", snack: "food", snacks: "food", pizza: "food",
+  bookshop: "shopping", bookshops: "shopping", vinyl: "shopping", stationery: "shopping", comics: "shopping", matcha: "coffee",
   views: "views", view: "views", skyline: "views", rooftop: "views", sunset: "views",
   architecture: "architecture", buildings: "architecture", building: "architecture",
   history: "history", historic: "history", heritage: "history",

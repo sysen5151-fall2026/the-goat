@@ -11,8 +11,8 @@ const TEXT = "block w-full whitespace-pre-wrap break-words p-0 text-[13px] leadi
  * (a mirrored layer behind a transparent textarea, so caret and selection stay
  * native). Typing "#" shows tag suggestions; tapping one completes it.
  */
-export function HashtagInput({ value, onChange, maxLength = 300, id, placeholder, onEnter, ariaLabel = "Trip request", compact = false }: { value: string; onChange: (value: string) => void; maxLength?: number; id?: string; placeholder?: string; onEnter?: () => void; ariaLabel?: string; compact?: boolean }) {
-  const minHeight = compact ? "min-h-10" : "min-h-14";
+export function HashtagInput({ value, onChange, maxLength = 300, id, placeholder, onEnter, ariaLabel = "Trip request", compact = false, showHint = true }: { value: string; onChange: (value: string) => void; maxLength?: number; id?: string; placeholder?: string; onEnter?: () => void; ariaLabel?: string; compact?: boolean; /** The "You can use #" line; tag suggestions still appear while typing #. */ showHint?: boolean }) {
+  const minHeight = compact ? "min-h-9" : "min-h-14";
   const ref = useRef<HTMLTextAreaElement>(null);
   const [caret, setCaret] = useState(0);
   const before = value.slice(0, caret);
@@ -33,7 +33,7 @@ export function HashtagInput({ value, onChange, maxLength = 300, id, placeholder
   };
 
   return <div>
-    <div className={`relative mt-2 ${minHeight}`}>
+    <div className={`relative ${compact ? "mt-1.5" : "mt-2"} ${minHeight}`}>
       <div aria-hidden="true" className={`${TEXT} ${minHeight} text-ink`}>
         {value ? tokenizeHashtags(value).map((token, index) => token.hashtag && token.tag
           ? <span key={index} className="rounded-[4px] bg-[#e6efff] text-[#1d64d8]">{token.text}</span>
@@ -50,6 +50,6 @@ export function HashtagInput({ value, onChange, maxLength = 300, id, placeholder
     </div>
     {suggestions.length > 0
       ? <ul className="mt-2 flex flex-wrap gap-1.5" aria-label="Tag suggestions">{suggestions.map((tag) => <li key={tag}><button type="button" onMouseDown={(event) => event.preventDefault()} onClick={() => complete(TAG_LABELS[tag])} className="inline-flex min-h-7 items-center gap-0.5 rounded-full bg-[#e6efff] px-2.5 text-[12px] font-semibold text-[#1d64d8]"><Hash className="size-3" />{TAG_LABELS[tag]}</button></li>)}</ul>
-      : <p className="mt-2 text-[11px] leading-4 text-muted-ink">{active.length ? <>Filtering by {active.map((tag) => <span key={tag} className="font-semibold text-[#1d64d8]">#{TAG_LABELS[tag]} </span>)}</> : <>Type <span className="font-semibold text-[#1d64d8]">#</span> to filter: #history #food #views #art #kids …</>}</p>}
+      : showHint && <p className="mt-2 text-[11px] leading-4 text-muted-ink">{active.length ? <>Filtering by {active.map((tag) => <span key={tag} className="font-semibold text-[#1d64d8]">#{TAG_LABELS[tag]} </span>)}</> : <>You can use <span className="font-semibold text-[#1d64d8]">#</span> to filter interests.</>}</p>}
   </div>;
 }

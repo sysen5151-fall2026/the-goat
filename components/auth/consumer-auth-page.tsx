@@ -5,7 +5,6 @@ import { useEffect, useState, type ReactNode } from "react";
 import { ArrowRight, Check, CircleAlert, Eye, EyeOff, KeyRound, Loader2, Lock, Mail, ShieldCheck, Sparkles, UserRound } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { getSupabaseBrowserClient } from "@/lib/supabase-browser";
-import { replayOnboarding } from "@/components/onboarding-gate";
 
 type AuthMode = "login" | "register" | "reset";
 type Notice = { tone: "error" | "info"; text: string } | null;
@@ -188,7 +187,6 @@ export function ConsumerAuthPage({ mode: initialMode }: { mode: "login" | "regis
       </form>
 
       <p className="mt-2 flex items-center justify-center gap-1.5 text-xs font-medium text-muted-ink"><ShieldCheck className="size-3.5 text-pine" />Your password never touches Wayly&apos;s servers</p>
-      {mode !== "reset" && <button type="button" onClick={replayOnboarding} className="mt-3 w-full py-2 text-center text-xs font-semibold text-pine">View app introduction</button>}
     </section>
   </div></main>;
 }

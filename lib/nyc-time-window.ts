@@ -14,9 +14,15 @@ export function resolveTimeWindowPolicy(request: PlanRequest): TimeWindow {
   const matched = (daypart: TimeWindow["daypart"], startMinutes: number, signal: string): TimeWindow => ({
     policyVersion: TIME_WINDOW_POLICY_VERSION,
     daypart,
-    startTime: timeLabel(startMinutes),
-    signals: [signal],
+    startTime: timeLabel(startMinutes + (request.adjustment?.laterStart ? 90 : 0)),
+    signals: [signal, ...(request.adjustment?.laterStart ? ["Started 90 minutes later as requested"] : [])],
   });
+  if (request.startTime) {
+    const [hours, minutes] = request.startTime.split(":").map(Number);
+    const start = hours * 60 + minutes;
+    const daypart = start >= 18 * 60 ? "night" : start >= 16 * 60 ? "evening" : start >= 12 * 60 ? "afternoon" : "morning";
+    return matched(daypart, start, "Start time chosen by the traveler");
+  }
   if (/\b(tonight|at night|night ?time|late night)\b/.test(text)) return matched("night", 18 * 60 + 30, "Detected a night-time request");
   if (/\b(sunset|dusk|evening|night view|night views|city lights)\b/.test(text)) return matched("evening", 17 * 60 + 30, "Detected an evening / sunset request");
   if (/\bafternoon\b/.test(text)) return matched("afternoon", 14 * 60, "Detected an afternoon request");

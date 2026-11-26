@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState, type Dispatch, type ReactNode, type SetStateAction } from "react";
 import Link from "next/link";
 import {
-  AlertTriangle, ArrowLeft, Binoculars, Bookmark, Building2, CalendarDays, Car, ChartPie, Check, ChevronDown, ChevronLeft, ChevronRight, CircleAlert, CircleCheck, Clock3, Compass, Copy, Drama, ExternalLink, FileText, FlaskConical, Footprints, Hourglass, Info, Landmark, Leaf, Library, Loader2, LogOut, MapPin, MessageCircle, Minus, Navigation, Palette, Pencil, Plus, RefreshCw, Route, Search, Send, Share, ShieldCheck, SlidersHorizontal, Smile, Sparkles, Star, Tag, Train, Trash2, UserRound, Users, Utensils, WalletCards, Waves,
+  AlertTriangle, ArrowLeft, Binoculars, Bookmark, BookmarkCheck, Building2, CalendarDays, Car, ChartPie, Check, ChevronDown, ChevronLeft, ChevronRight, CircleAlert, CircleCheck, Clock3, Coffee, Compass, Copy, Drama, ExternalLink, FileText, FlaskConical, Footprints, Hourglass, Info, Landmark, Leaf, Library, Loader2, LogOut, MapPin, MessageCircle, Minus, Navigation, Palette, Pencil, Plus, RefreshCw, Route, Search, Send, Share, ShieldCheck, ShoppingBag, SlidersHorizontal, Smile, Sparkles, Star, Tag, Train, UserRound, Users, Utensils, WalletCards, Waves,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Sheet, SheetClose, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
@@ -11,15 +11,23 @@ import { RouteMapClient } from "@/components/route-map-client";
 import { PlaceImage, PlaceImageView, usePlaceImage } from "@/components/place-image";
 import { NycExplore } from "@/components/nyc-explore";
 import { suggestReplacements } from "@/lib/nyc-replacements";
+import { appleMapsDirectionsUrl, citymapperDirectionsUrl, googleMapsDirectionsUrl, googleMapsFromCurrentLocationUrl } from "@/lib/map-links";
+import { buildItineraryShareText, buildStopShareText, deliverShare, itineraryRouteUrl, type SharePayload } from "@/lib/share-itinerary";
 import { publishedPlaces } from "@/lib/nyc-places";
 import { authFetch } from "@/lib/supabase-browser";
 import { useSession, type SessionState } from "@/lib/use-session";
 import { RequireAuth } from "@/components/auth/require-auth";
 import { HashtagInput } from "@/components/hashtag-input";
 import { AskWaylyScreen, type AskMessage } from "@/components/ask-wayly";
+import { SavedPlansSection, useSavedPlanActions, type SavedPlan, type SavedPlanActions } from "@/components/saved-plans";
 import type { AskAction } from "@/lib/nyc-ask";
+import { placeSetting, weatherChipText } from "@/lib/nyc-weather";
 import { effectiveInterests, parseHashtags } from "@/lib/nyc-hashtags";
-import { OnboardingGate, replayOnboarding } from "@/components/onboarding-gate";
+import { resolveTimeWindowPolicy } from "@/lib/nyc-time-window";
+import { formatClock, formatTimeRange, isAgeRestricted, routeTitle, travelSummary, twelveHourText } from "@/lib/nyc-display";
+import { nycHolidayFor } from "@/lib/nyc-holidays";
+import { intervalsFor } from "@/lib/nyc-opening-hours";
+import { OnboardingGate } from "@/components/onboarding-gate";
 import type { IntentParse, Itinerary, ItineraryStop, NycPlace, PlaceCategory, PlanMode, PlanRequest, TransportSegment } from "@/lib/nyc-types";
 
 /** Today's date in New York (YYYY-MM-DD), so the planner never defaults to a past day. */
@@ -40,12 +48,14 @@ const shortcuts: Array<{ label: string; category: PlaceCategory; icon: typeof Ma
   { label: "Landmarks", category: "landmark", icon: Landmark }, { label: "Museums", category: "museum", icon: Library },
   { label: "Parks", category: "park", icon: Leaf }, { label: "Waterfront", category: "waterfront", icon: Waves },
   { label: "Food", category: "food", icon: Utensils }, { label: "Views", category: "views", icon: Binoculars },
+  { label: "Coffee", category: "coffee", icon: Coffee }, { label: "Libraries", category: "library", icon: Library },
+  { label: "Shopping", category: "shopping", icon: ShoppingBag },
   { label: "Architecture", category: "architecture", icon: Building2 }, { label: "History", category: "history", icon: Hourglass },
   { label: "Art", category: "art", icon: Palette }, { label: "Science", category: "science", icon: FlaskConical },
   { label: "Shows & music", category: "performance", icon: Drama }, { label: "Family", category: "family", icon: Smile },
 ];
 
-const categoryLabel: Record<string, string> = { landmark: "Landmark", museum: "Museum", park: "Park", waterfront: "Waterfront", food: "Food", views: "Views", architecture: "Architecture", history: "History", art: "Art", science: "Science", performance: "Shows & music", family: "Family" };
+const categoryLabel: Record<string, string> = { landmark: "Landmark", museum: "Museum", park: "Park", waterfront: "Waterfront", food: "Food", coffee: "Coffee", library: "Library", shopping: "Shopping", views: "Views", architecture: "Architecture", history: "History", art: "Art", science: "Science", performance: "Shows & music", family: "Family" };
 const HERO_IMAGE = "/images/nyc-hero.jpg";
 const BUDGET_SLIDER_MAX = 1000;
 // Donut palette from the Figma budget card.
@@ -54,20 +64,46 @@ const chartColors = ["#185e56", "#c66230", "#8fc1a9", "#e2be8c", "#5e7c8a", "#0d
 type Screen = "planner" | "explore" | "favorites" | "loading" | "itinerary" | "adjust" | "changed" | "conflict" | "error" | "profile" | "detail" | "costs" | "ask";
 type Tab = "plan" | "itinerary" | "explore" | "ask" | "costs";
 type SheetName = "city" | "preferences" | "transport" | "handoff" | "feedback" | "auth" | null;
-type PreferenceKey = "transport" | "walking" | "dining" | "accessibility";
+type PreferenceKey = "transport" | "walking" | "dining" | "accessibility" | "weather";
 type AdjustmentAction = "replace" | "shorten" | "budget";
 type TransportMode = "walk" | "public_transit" | "taxi";
 type AuthReason = "plan" | "save";
-type SavedPlan = { id: string; title: string; planMode: PlanMode | null; itinerary: Itinerary; createdAt: string };
 type SavedPreferences = Pick<PlanRequest, "totalBudgetUsd" | "partySize" | "interests" | "transportPreference" | "walkingPreference" | "dining">;
 /** What a guest was doing when sign-in interrupted them; resumed after they come back signed in. */
 type PendingAction = { action: AuthReason; request: PlanRequest; itinerary?: Itinerary | null; mode?: PlanMode | null; intentParse?: IntentParse | null };
 const PENDING_KEY = "wayly-nyc-pending";
+const LEGACY_PLACE_IDS: Record<string, string> = { "paley-center": "paley-center-for-media", grimaldis: "grimaldis-pizzeria", "plaza-hotel": "the-plaza-hotel" };
 function readPending(): PendingAction | null { try { const raw = window.sessionStorage.getItem(PENDING_KEY); window.sessionStorage.removeItem(PENDING_KEY); return raw ? JSON.parse(raw) as PendingAction : null; } catch { return null; } }
 function writePending(value: PendingAction) { try { window.sessionStorage.setItem(PENDING_KEY, JSON.stringify(value)); } catch { /* storage unavailable: the user just re-enters inputs */ } }
-function readFavorites(key: string): string[] { if (typeof window === "undefined") return []; try { const saved = JSON.parse(window.localStorage.getItem(key) ?? "[]") as unknown; return Array.isArray(saved) ? saved.filter((id): id is string => typeof id === "string" && publishedPlaces.some((place) => place.id === id)) : []; } catch { return []; } }
+function readFavorites(key: string): string[] { if (typeof window === "undefined") return []; try { const saved = JSON.parse(window.localStorage.getItem(key) ?? "[]") as unknown; return Array.isArray(saved) ? [...new Set(saved.filter((id): id is string => typeof id === "string").map((id) => LEGACY_PLACE_IDS[id] ?? id).filter((id) => publishedPlaces.some((place) => place.id === id)))] : []; } catch { return []; } }
 function initialOf(session: SessionState) { if (session.status !== "authed") return null; return (session.user.displayName || session.user.email || "?").trim().charAt(0).toUpperCase(); }
 type PlanResponse = { itinerary?: Itinerary | null; mode?: PlanMode; insufficiencyReason?: string; warning?: string; intentParse?: IntentParse; error?: { message?: string } };
+
+async function readPlanResponse(response: Response, onProgress: (stage: number) => void): Promise<{ status: number; payload: PlanResponse }> {
+  if (!response.headers.get("content-type")?.includes("text/event-stream") || !response.body)
+    return { status: response.status, payload: await response.json() as PlanResponse };
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "";
+  while (true) {
+    const { done, value } = await reader.read();
+    buffer = (buffer + decoder.decode(value, { stream: !done })).replace(/\r\n/g, "\n");
+    let boundary = buffer.indexOf("\n\n");
+    while (boundary !== -1) {
+      const frame = buffer.slice(0, boundary);
+      buffer = buffer.slice(boundary + 2);
+      const event = /^event:\s*(.+)$/m.exec(frame)?.[1];
+      const data = /^data:\s*(.+)$/m.exec(frame)?.[1];
+      if (event && data) {
+        const parsed = JSON.parse(data) as { stage?: number; status?: number; payload?: PlanResponse };
+        if (event === "progress" && typeof parsed.stage === "number" && Number.isInteger(parsed.stage) && parsed.stage >= 0 && parsed.stage <= 3) onProgress(parsed.stage);
+        if (event === "result" && typeof parsed.status === "number" && parsed.payload) return { status: parsed.status, payload: parsed.payload };
+      }
+      boundary = buffer.indexOf("\n\n");
+    }
+    if (done) throw new Error("The planning response ended before a result was ready.");
+  }
+}
 
 const preferences: Record<PreferenceKey, { title: string; options: Array<{ value: string; label: string; note?: string }> }> = {
   transport: { title: "Getting around", options: [
@@ -76,6 +112,10 @@ const preferences: Record<PreferenceKey, { title: string; options: Array<{ value
   ] },
   walking: { title: "Walking pace", options: [{ value: "easy", label: "Easy" }, { value: "balanced", label: "Balanced" }, { value: "active", label: "Active" }] },
   dining: { title: "Dining preference", options: [{ value: "no_preference", label: "No preference" }, { value: "vegetarian", label: "Vegetarian-friendly" }, { value: "coffee", label: "Coffee stop" }, { value: "local", label: "Local food" }] },
+  weather: { title: "Weather", options: [
+    { value: "auto", label: "Auto", note: "Use the Open-Meteo forecast: on a wet day, indoor stops rank higher." },
+    { value: "prefer_indoor", label: "Prefer indoor", note: "Favour museums, food and shows whatever the forecast." }, { value: "ignore", label: "Ignore weather" },
+  ] },
   accessibility: { title: "Accessibility", options: [{ value: "false", label: "No specific accessibility request" }, { value: "true", label: "Prioritize accessibility", note: "Confirm venue accessibility directly before travel." }] },
 };
 
@@ -99,19 +139,25 @@ function addMinutes(time: string, minutes: number) {
   return `${String(Math.floor(total / 60)).padStart(2, "0")}:${String(total % 60).padStart(2, "0")}`;
 }
 function hostname(url: string) { try { return new URL(url).hostname.replace(/^www\./, ""); } catch { return url; } }
+/** Shares plain text (no public link — recipients would have to sign in); falls back to the clipboard. Cancelling the share sheet stays silent. */
+async function shareContent(payload: SharePayload, showToast: (value: string) => void, copiedMessage: string) {
+  const outcome = await deliverShare(payload);
+  if (outcome === "copied") showToast(copiedMessage);
+  else if (outcome === "failed") showToast("Sharing is not available in this browser.");
+}
 
 function hoursFor(request: PlanRequest) { return request.durationHours ?? (request.duration === "full_day" ? 10 : 6); }
 /** Per-mode line for the travel-mode sheet. Only the routed (recommended) mode has a measured time; the others never borrow it. */
 const TRANSIT_FARE_USD = 2.9; // same per-person fare the router adds when it switches a leg to transit
-function transportEstimate(mode: TransportMode, segment: TransportSegment, partySize: number) {
+function transportEstimate(mode: TransportMode, segment: TransportSegment, partySize?: number) {
   const routed = segment.recommendedMode === mode;
   const time = `Estimated ${segment.estimatedMinutes.min}–${segment.estimatedMinutes.max} min`;
-  const people = partySize === 1 ? "1 traveler" : `${partySize} travelers`;
+  const people = partySize === 1 ? "1 traveler" : partySize ? `${partySize} travelers` : "your group";
   if (mode === "walk") return routed ? `${time} · $0` : "$0 · usually a longer walk — check in maps";
   if (mode === "public_transit") {
     const fare = routed && segment.estimatedCostUsd && segment.estimatedCostUsd.max > 0
       ? `$${segment.estimatedCostUsd.min.toFixed(2)}–$${segment.estimatedCostUsd.max.toFixed(2)}`
-      : `~$${(TRANSIT_FARE_USD * partySize).toFixed(2)}`;
+      : partySize ? `~$${(TRANSIT_FARE_USD * partySize).toFixed(2)}` : "Fare varies";
     return `${routed ? `${time} · ` : ""}${fare} for ${people}${routed ? "" : " · time depends on the line"}`;
   }
   return `${routed ? `${time} · ` : ""}Fare varies · confirm in your taxi app`;
@@ -123,6 +169,7 @@ function preferenceText(request: PlanRequest, key: PreferenceKey) {
   if (key === "transport") return { smart: "Smart recommendation", public_transit: "Public transit", taxi: "Taxi preferred", walk: "Walk preferred" }[request.transportPreference];
   if (key === "walking") return { easy: "Easy", balanced: "Balanced", active: "Active" }[request.walkingPreference];
   if (key === "dining") return { no_preference: "No preference", vegetarian: "Vegetarian-friendly", coffee: "Coffee stop", local: "Local food" }[request.dining];
+  if (key === "weather") return { auto: "Auto", prefer_indoor: "Prefer indoor", ignore: "Ignore" }[request.weatherPreference ?? "auto"];
   return request.accessibility ? "Prioritized" : "Not selected";
 }
 
@@ -141,9 +188,10 @@ function FloatingButton({ label, onClick, children }: { label: string; onClick: 
 }
 
 const tabs: Array<{ key: Tab; label: string; icon: typeof MapPin }> = [
-  { key: "plan", label: "Plan", icon: MapPin },
-  { key: "itinerary", label: "Itinerary", icon: CalendarDays },
+  // Planning is the core action, so it takes the raised centre slot.
   { key: "explore", label: "Explore", icon: Search },
+  { key: "itinerary", label: "Itinerary", icon: CalendarDays },
+  { key: "plan", label: "Plan", icon: Sparkles },
   { key: "ask", label: "Ask Wayly", icon: MessageCircle },
   { key: "costs", label: "Costs", icon: ChartPie },
 ];
@@ -151,7 +199,7 @@ const tabs: Array<{ key: Tab; label: string; icon: typeof MapPin }> = [
 function BottomNav({ active, onNavigate }: { active: Tab | null; onNavigate: (tab: Tab) => void }) {
   return <nav aria-label="Primary navigation" className="fixed bottom-0 left-1/2 z-30 w-full max-w-[390px] -translate-x-1/2 border-t border-line bg-white/95 pb-[max(10px,env(safe-area-inset-bottom))] pt-2 backdrop-blur">
     <div className="mx-auto grid max-w-[390px] grid-cols-5 px-1">
-      {tabs.map(({ key, label, icon: Icon }) => { const on = key === active; const featured = key === "explore"; return <button key={key} type="button" onClick={() => onNavigate(key)} aria-current={on ? "page" : undefined} className={`flex min-h-12 flex-col items-center justify-center gap-1 text-[10px] ${on ? "font-bold text-pine" : "font-medium text-muted-ink"}`}>
+      {tabs.map(({ key, label, icon: Icon }) => { const on = key === active; const featured = key === "plan"; return <button key={key} type="button" onClick={() => onNavigate(key)} aria-current={on ? "page" : undefined} className={`flex min-h-12 flex-col items-center justify-center gap-1 text-[10px] ${on ? "font-bold text-pine" : "font-medium text-muted-ink"}`}>
         <span className={featured ? "-mt-5 grid size-11 place-items-center rounded-full bg-pine text-white shadow-cta" : `rounded-full px-2.5 py-[3px] ${on ? "bg-sel" : ""}`}><Icon className="size-[21px]" strokeWidth={2} /></span>{label}
       </button>; })}
     </div>
@@ -175,6 +223,7 @@ function WaylyApp() {
   const [mode, setMode] = useState<PlanMode | null>(null);
   const [intentParse, setIntentParse] = useState<IntentParse | null>(null);
   const [message, setMessage] = useState<string | null>(null);
+  const [planningStage, setPlanningStage] = useState(0);
   const [sheet, setSheet] = useState<SheetName>(null);
   const [preferenceKey, setPreferenceKey] = useState<PreferenceKey>("transport");
   const [detailIndex, setDetailIndex] = useState(0);
@@ -193,6 +242,7 @@ function WaylyApp() {
   const [savedPlans, setSavedPlans] = useState<SavedPlan[] | null>(null);
   const [savingPlan, setSavingPlan] = useState(false);
   const [savedItineraryId, setSavedItineraryId] = useState<string | null>(null);
+  const [legacySavedPlan, setLegacySavedPlan] = useState(false);
   const [favoriteCache, setFavoriteCache] = useState<Record<string, string[]>>({});
   const [explorePlaceId, setExplorePlaceId] = useState<string | null>(null);
   const [avatarEmoji, setAvatarEmoji] = useState<string | null>(null);
@@ -205,6 +255,7 @@ function WaylyApp() {
   const resumedRef = useRef(false);
   const controllerRef = useRef<AbortController | null>(null);
   const plannedPlaces = useMemo(() => itinerary?.stops.map((stop) => stop.place) ?? [], [itinerary]);
+  const activeRequest = itinerary?.requestSnapshot ?? request;
 
   useEffect(() => { window.scrollTo({ top: 0 }); }, [screen]);
 
@@ -213,18 +264,19 @@ function WaylyApp() {
   const askToSignIn = (reason: AuthReason, pending: PendingAction) => { writePending(pending); setAuthReason(reason); setSheet("auth"); };
   const generate = async (nextRequest = request, successScreen: "itinerary" | "changed" = "itinerary") => {
     // Planning can spend a paid AI call, so it needs an account whenever accounts are configured (the server enforces this too).
-    if (session.status === "guest") { askToSignIn("plan", { action: "plan", request: nextRequest }); return; }
-    controllerRef.current?.abort(); const controller = new AbortController(); controllerRef.current = controller; setMessage(null); setScreen("loading");
+    if (session.status === "guest") { askToSignIn("plan", { action: "plan", request: nextRequest }); return false; }
+    controllerRef.current?.abort(); const controller = new AbortController(); controllerRef.current = controller; setMessage(null); setPlanningStage(0); setScreen("loading");
     try {
-      const response = await authFetch("/api/plan", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(nextRequest), signal: controller.signal });
-      const payload = await response.json() as PlanResponse;
-      if (controller.signal.aborted) return;
-      if (response.status === 401) { setScreen("planner"); askToSignIn("plan", { action: "plan", request: nextRequest }); return; }
-      if (!response.ok) throw new Error(payload.error?.message ?? "The planning service is temporarily unavailable.");
-      if (payload.itinerary && payload.mode && payload.mode !== "insufficient_information") { setItinerary(payload.itinerary); setSavedItineraryId(null); setMode(payload.mode); setIntentParse(payload.intentParse ?? null); setScreen(successScreen); if (payload.warning) showToast(payload.warning); return; }
+      const response = await authFetch("/api/plan", { method: "POST", headers: { "Content-Type": "application/json", Accept: "text/event-stream" }, body: JSON.stringify(nextRequest), signal: controller.signal });
+      const { status, payload } = await readPlanResponse(response, (stage) => { if (!controller.signal.aborted) setPlanningStage((current) => Math.max(current, stage)); });
+      if (controller.signal.aborted) return false;
+      if (status === 401) { setScreen("planner"); askToSignIn("plan", { action: "plan", request: nextRequest }); return false; }
+      if (status < 200 || status >= 300) throw new Error(payload.error?.message ?? "The planning service is temporarily unavailable.");
+      if (payload.itinerary && payload.mode && payload.mode !== "insufficient_information") { setPlanningStage(3); await new Promise((resolve) => window.setTimeout(resolve, 200)); if (controller.signal.aborted) return false; setItinerary(payload.itinerary); setRequest(payload.itinerary.requestSnapshot ?? { ...nextRequest, adjustment: undefined }); setSavedItineraryId(null); setLegacySavedPlan(false); setSelectedTransport({}); setMode(payload.mode); setIntentParse(payload.intentParse ?? null); setScreen(successScreen); if (payload.warning) showToast(payload.warning); return true; }
       setMode("insufficient_information"); setMessage(payload.insufficiencyReason ?? "A reliable itinerary is not available for these constraints."); setScreen("conflict");
     } catch (error) { if (!controller.signal.aborted) { setMessage(error instanceof Error ? error.message : "The network is temporarily unavailable."); setScreen("error"); } }
     finally { if (controllerRef.current === controller) controllerRef.current = null; }
+    return false;
   };
   const savePlan = async (target = itinerary, targetMode = mode) => {
     if (!target) return;
@@ -236,18 +288,16 @@ function WaylyApp() {
       const response = await authFetch("/api/itineraries", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ itinerary: target, planMode: targetMode === "insufficient_information" ? null : targetMode }) });
       const payload = await response.json() as { itinerary?: SavedPlan; error?: { message?: string } };
       if (!response.ok || !payload.itinerary) throw new Error(payload.error?.message ?? "This plan couldn't be saved.");
-      setSavedItineraryId(target.id); setSavedPlans((current) => current ? [payload.itinerary as SavedPlan, ...current] : current);
+      const saved = payload.itinerary;
+      setSavedItineraryId(saved.itinerary.id); setItinerary((current) => current?.id === target.id ? saved.itinerary : current); setSavedPlans((current) => current ? [saved, ...current] : current);
       showToast("Saved to your profile.");
     } catch (error) { showToast(error instanceof Error ? error.message : "This plan couldn't be saved."); } finally { setSavingPlan(false); }
   };
   const loadSavedPlans = useCallback(async () => {
     try { const response = await authFetch("/api/itineraries"); const payload = await response.json() as { itineraries?: SavedPlan[] }; setSavedPlans(response.ok ? payload.itineraries ?? [] : []); } catch { setSavedPlans([]); }
   }, []);
-  const deleteSavedPlan = async (id: string) => {
-    const response = await authFetch(`/api/itineraries/${encodeURIComponent(id)}`, { method: "DELETE" }).catch(() => null);
-    if (response?.ok) { setSavedPlans((current) => current?.filter((plan) => plan.id !== id) ?? null); showToast("Plan removed."); } else showToast("That plan couldn't be removed. Try again.");
-  };
-  const openSavedPlan = (plan: SavedPlan) => { setItinerary(plan.itinerary); setSavedItineraryId(plan.itinerary.id); setMode(plan.planMode); setIntentParse(null); setPreviousItinerary(null); setScreen("itinerary"); };
+  const planActions = useSavedPlanActions({ savedPlans, setSavedPlans, savedItineraryId, setSavedItineraryId, showToast, onItineraryRenamed: (itineraryId, title) => setItinerary((current) => current?.id === itineraryId ? { ...current, title } : current) });
+  const openSavedPlan = (plan: SavedPlan) => { if (plan.itinerary.requestSnapshot) setRequest(plan.itinerary.requestSnapshot); setLegacySavedPlan(!plan.itinerary.requestSnapshot); setSelectedTransport({}); setItinerary(plan.itinerary); setSavedItineraryId(plan.itinerary.id); setMode(plan.planMode); setIntentParse(null); setPreviousItinerary(null); setScreen("itinerary"); };
   const saveDefaults = async (body: SavedPreferences) => {
     const response = await authFetch("/api/preferences", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }).catch(() => null);
     if (response?.ok) { setRequest((current) => ({ ...current, ...body })); showToast("Default trip settings saved."); return true; }
@@ -258,7 +308,7 @@ function WaylyApp() {
     if (response?.ok) { setAvatarEmoji(avatarEmoji); await refreshSession(); showToast("Profile updated."); return true; }
     showToast("Profile couldn't be updated. Try again."); return false;
   };
-  const handleSignOut = async () => { await signOut(); setSavedPlans(null); setSavedItineraryId(null); setAvatarEmoji(null); setPlanNudge(null); setScreen("planner"); showToast("Signed out."); };
+  const handleSignOut = async () => { await signOut(); setSavedPlans(null); setSavedItineraryId(null); setLegacySavedPlan(false); setAvatarEmoji(null); setPlanNudge(null); setScreen("planner"); showToast("Signed out."); };
 
   // After sign-in: resume what the guest was doing, otherwise prefill saved default trip settings.
   const onSignedIn = useEffectEvent(() => {
@@ -266,7 +316,7 @@ function WaylyApp() {
     const pending = readPending();
     if (pending?.action === "plan") { setRequest(pending.request); void generate(pending.request); return; }
     if (pending?.action === "save" && pending.itinerary) {
-      setRequest(pending.request); setItinerary(pending.itinerary); setMode(pending.mode ?? null); setIntentParse(pending.intentParse ?? null); setScreen("itinerary");
+      setRequest(pending.request); setItinerary(pending.itinerary); setLegacySavedPlan(!pending.itinerary.requestSnapshot); setSelectedTransport({}); setMode(pending.mode ?? null); setIntentParse(pending.intentParse ?? null); setScreen("itinerary");
       void savePlan(pending.itinerary, pending.mode ?? null);
       return;
     }
@@ -295,19 +345,22 @@ function WaylyApp() {
     showToast(`${place.name} added to your trip request. Review it before planning.`);
   };
 
-  const openAdjustment = (action: AdjustmentAction = "replace") => { if (itinerary) { setAdjustmentAction(action); setTargetStopId(itinerary.stops[0]?.id ?? null); setCandidateId(null); setAdjustmentBudget(request.totalBudgetUsd); setScreen("adjust"); } };
+  const openAdjustment = (action: AdjustmentAction = "replace", targetStopId?: string) => { if (legacySavedPlan) { showToast("This older plan has no saved trip date. Confirm your trip details and create a new plan before editing."); setScreen("planner"); return; } if (itinerary) { setAdjustmentAction(action); setTargetStopId(targetStopId ?? itinerary.stops[0]?.id ?? null); setCandidateId(null); setAdjustmentBudget(activeRequest.totalBudgetUsd); setScreen("adjust"); } };
   const runAdjustment = (kind: AdjustmentAction, options: { targetStopId?: string | null; candidateId?: string | null; budget?: number } = {}) => {
-    if (!itinerary) return;
-    const durationHours = kind === "shorten" ? Math.max(1, hoursFor(request) - 2) : request.durationHours;
-    const next: PlanRequest = { ...request, durationHours, duration: (durationHours ?? hoursFor(request)) > 7 ? "full_day" : "half_day", totalBudgetUsd: kind === "budget" && options.budget !== undefined ? options.budget : request.totalBudgetUsd, adjustment: { action: kind, itineraryId: itinerary.id, previousPlaceIds: itinerary.stops.map((stop) => stop.placeId), ...(kind === "replace" && options.targetStopId ? { targetStopId: options.targetStopId } : {}), ...(kind === "replace" && options.candidateId ? { addPlaceIds: [options.candidateId] } : {}) } };
-    setPreviousItinerary(itinerary); setRequest(next); void generate(next, "changed");
+    if (!itinerary || legacySavedPlan) return Promise.resolve(false);
+    const durationHours = kind === "shorten" ? Math.max(1, hoursFor(activeRequest) - 2) : activeRequest.durationHours;
+    const next: PlanRequest = { ...activeRequest, durationHours, duration: (durationHours ?? hoursFor(activeRequest)) > 7 ? "full_day" : "half_day", totalBudgetUsd: kind === "budget" && options.budget !== undefined ? options.budget : activeRequest.totalBudgetUsd, adjustment: { action: kind, itineraryId: itinerary.id, previousPlaceIds: itinerary.stops.map((stop) => stop.placeId), ...(kind === "replace" && options.targetStopId ? { targetStopId: options.targetStopId } : {}), ...(kind === "replace" && options.candidateId ? { addPlaceIds: [options.candidateId] } : {}) } };
+    setPreviousItinerary(itinerary); setRequest(next); return generate(next, "changed");
   };
   const applyAdjustment = () => runAdjustment(adjustmentAction, { targetStopId, candidateId, budget: adjustmentBudget });
-  const applyAskAction = (action: AskAction) => {
-    if (action.type === "replan") { const next: PlanRequest = { ...request, intentText: action.intentText, adjustment: undefined }; setPreviousItinerary(null); setRequest(next); void generate(next); return; }
-    if (action.type === "replace") runAdjustment("replace", { targetStopId: action.targetStopId, candidateId: action.placeId });
-    else if (action.type === "shorten") runAdjustment("shorten");
-    else if (action.type === "budget") runAdjustment("budget", { budget: action.totalBudgetUsd });
+  const applyAskAction = (action: AskAction): Promise<boolean> => {
+    if (legacySavedPlan) { showToast("This older plan has no saved trip date. Create a new plan before changing it."); return Promise.resolve(false); }
+    if (action.type === "replan") { const next: PlanRequest = { ...activeRequest, intentText: action.intentText, adjustment: undefined }; setPreviousItinerary(null); setRequest(next); return generate(next); }
+    if (action.type === "indoor") { const next: PlanRequest = { ...activeRequest, weatherPreference: "prefer_indoor", adjustment: undefined }; setPreviousItinerary(null); setRequest(next); return generate(next); }
+    if (action.type === "replace") return runAdjustment("replace", { targetStopId: action.targetStopId, candidateId: action.placeId });
+    if (action.type === "shorten") return runAdjustment("shorten");
+    if (action.type === "budget") return runAdjustment("budget", { budget: action.totalBudgetUsd });
+    return Promise.resolve(false);
   };
   const submitFeedback = async () => {
     if (!itinerary || !feedbackDraft.satisfaction || !feedbackDraft.trust) { showToast("Complete both ratings before submitting."); return; }
@@ -319,15 +372,15 @@ function WaylyApp() {
   };
   const copyHandoff = async () => {
     if (!selectedSegment || !itinerary) return;
-    const from = itinerary.stops.find((stop) => stop.id === selectedSegment.fromStopId)?.name ?? "Start";
-    const to = itinerary.stops.find((stop) => stop.id === selectedSegment.toStopId)?.name ?? "Destination";
-    const text = `${from} to ${to} (${transportLabel(selectedTransport[selectedSegment.toStopId] ?? selectedSegment.recommendedMode)})`;
+    const fromStop = itinerary.stops.find((stop) => stop.id === selectedSegment.fromStopId); const toStop = itinerary.stops.find((stop) => stop.id === selectedSegment.toStopId);
+    const describe = (stop: ItineraryStop | undefined, fallback: string) => stop ? `${stop.name}${stop.place ? ` (${stop.place.latitude},${stop.place.longitude})` : ""}` : fallback;
+    const text = `${describe(fromStop, "Start")} to ${describe(toStop, "Destination")} (${transportLabel(selectedTransport[selectedSegment.toStopId] ?? selectedSegment.recommendedMode)})`;
     try { await navigator.clipboard.writeText(text); showToast("Route endpoints copied."); } catch { showToast(text); }
   };
   const navigate = (tab: Tab) => {
     if (tab === "plan") { setPlanNudge(null); setScreen("planner"); return; }
     if (tab === "explore") { setPlanNudge(null); setExplorePlaceId(null); setScreen("explore"); return; }
-    if (tab === "ask") { setPlanNudge(null); setScreen("ask"); return; }
+    if (tab === "ask") { setPlanNudge(null); if (legacySavedPlan) showToast("This older plan has no saved trip date. Create a new plan before asking to change it."); setScreen("ask"); return; }
     if (!itinerary) { setPlanNudge(tab); return; }
     setPlanNudge(null);
     setScreen(tab === "itinerary" ? "itinerary" : "costs");
@@ -338,21 +391,21 @@ function WaylyApp() {
   const showNav = ["planner", "explore", "favorites", "itinerary", "changed", "costs", "ask", "profile"].includes(screen) && !(explorePlaceId && (screen === "explore" || screen === "favorites"));
 
   return <main className="min-h-dvh bg-[#ece6d9] text-ink"><div className="relative mx-auto min-h-dvh max-w-[390px] overflow-x-clip bg-soft shadow-[0_0_40px_rgba(13,41,64,0.08)]">
-    {screen === "planner" && <PlannerScreen request={request} setRequest={setRequest} setDurationHours={setDurationHours} openCity={() => setSheet("city")} openPreference={(key) => { setPreferenceKey(key); setSheet("preferences"); }} onGenerate={() => void generate()} onExplore={() => { setExplorePlaceId(null); setScreen("explore"); }} onExplorePlace={(id) => { setExplorePlaceId(id); setScreen("explore"); }} onProfile={openProfile} avatar={avatar} />}
+    {screen === "planner" && <PlannerScreen request={request} setRequest={setRequest} setDurationHours={setDurationHours} openCity={() => setSheet("city")} openPreference={(key) => { setPreferenceKey(key); setSheet("preferences"); }} onGenerate={() => { const next = { ...request, startTime: undefined }; setRequest(next); void generate(next); }} onExplore={() => { setExplorePlaceId(null); setScreen("explore"); }} onExplorePlace={(id) => { setExplorePlaceId(id); setScreen("explore"); }} onProfile={openProfile} avatar={avatar} />}
     {(screen === "explore" || screen === "favorites") && <NycExplore key={screen} favoriteIds={favoriteIds} favoritesOnly={screen === "favorites"} selectedPlaceId={explorePlaceId} avatar={avatar} onSelectPlace={setExplorePlaceId} onToggleFavorite={toggleFavorite} onOpenFavorites={() => { setExplorePlaceId(null); setScreen("favorites"); }} onShowAll={() => { setExplorePlaceId(null); setScreen("explore"); }} onProfile={openProfile} onPlanAround={planAroundPlace} />}
-    {screen === "loading" && <LoadingScreen request={request} onCancel={() => { controllerRef.current?.abort(); setScreen("planner"); showToast("Planning cancelled. Your inputs were kept."); }} />}
-    {(screen === "itinerary" || screen === "changed") && itinerary && <ItineraryScreen itinerary={itinerary} previousItinerary={screen === "changed" ? previousItinerary : null} plannedPlaces={plannedPlaces} mode={mode} intentParse={intentParse} request={request} selectedTransport={selectedTransport} onBack={() => setScreen("planner")} onOpenDetail={(index) => openDetail(index, screen)} onOpenTransport={openTransport} onAdjust={openAdjustment} onSave={() => void savePlan()} saved={savedItineraryId === itinerary.id} saving={savingPlan} onFeedback={() => setSheet("feedback")} onClearChange={() => { setPreviousItinerary(null); setScreen("itinerary"); }} showToast={showToast} />}
-    {screen === "detail" && itinerary && itinerary.stops[detailIndex] && <StopDetailScreen itinerary={itinerary} index={detailIndex} selectedTransport={selectedTransport} onBack={() => setScreen(detailReturn)} onSave={() => void savePlan()} onOpenTransport={openTransport} showToast={showToast} />}
-    {screen === "costs" && <BudgetSourcesScreen itinerary={itinerary} request={request} focus="budget" avatar={avatar} onProfile={openProfile} onPlan={() => setScreen("planner")} onOpenDetail={(index) => openDetail(index, screen)} />}
-    {screen === "ask" && <AskWaylyScreen itinerary={itinerary} request={request} messages={askMessages} setMessages={setAskMessages} onApply={applyAskAction} onPlan={() => setScreen("planner")} />}
-    {screen === "adjust" && itinerary && <AdjustmentScreen itinerary={itinerary} request={request} action={adjustmentAction} targetStopId={targetStopId} candidateId={candidateId} budget={adjustmentBudget} onBack={() => setScreen("itinerary")} onAction={setAdjustmentAction} onTarget={(value) => { setTargetStopId(value); setCandidateId(null); }} onCandidate={setCandidateId} onBudget={setAdjustmentBudget} onSubmit={applyAdjustment} />}
-    {screen === "conflict" && <ConstraintScreen message={message ?? "These constraints cannot produce a reliable route."} request={request} onEdit={() => setScreen("planner")} onRelax={() => { setRequest((current) => ({ ...current, totalBudgetUsd: Math.min(10_000, current.totalBudgetUsd + 25), accessibility: false, dining: current.dining === "vegetarian" ? "no_preference" : current.dining })); setScreen("planner"); }} />}
+    {screen === "loading" && <LoadingScreen request={request} stage={planningStage} onCancel={() => { controllerRef.current?.abort(); setScreen("planner"); showToast("Planning cancelled. Your inputs were kept."); }} />}
+    {(screen === "itinerary" || screen === "changed") && itinerary && <ItineraryScreen itinerary={itinerary} previousItinerary={screen === "changed" ? previousItinerary : null} plannedPlaces={plannedPlaces} mode={mode} intentParse={intentParse} request={activeRequest} legacySavedPlan={legacySavedPlan} selectedTransport={selectedTransport} onBack={() => setScreen("planner")} onOpenDetail={(index) => openDetail(index, screen)} onOpenTransport={openTransport} onAdjust={openAdjustment} onPreferIndoor={() => void applyAskAction({ type: "indoor" })} onSave={() => void savePlan()} saved={savedItineraryId === itinerary.id} saving={savingPlan} onFeedback={() => setSheet("feedback")} onClearChange={() => { setPreviousItinerary(null); setScreen("itinerary"); }} showToast={showToast} />}
+    {screen === "detail" && itinerary && itinerary.stops[detailIndex] && <StopDetailScreen itinerary={itinerary} index={detailIndex} date={legacySavedPlan ? null : activeRequest.date} selectedTransport={selectedTransport} onBack={() => setScreen(detailReturn)} onSave={() => void savePlan()} onSwap={legacySavedPlan ? undefined : (stopId) => openAdjustment("replace", stopId)} onOpenTransport={openTransport} showToast={showToast} />}
+    {screen === "costs" && <BudgetSourcesScreen itinerary={itinerary} request={activeRequest} legacySavedPlan={legacySavedPlan} focus="budget" avatar={avatar} onProfile={openProfile} onPlan={() => setScreen("planner")} onOpenDetail={(index) => openDetail(index, screen)} />}
+    {screen === "ask" && <AskWaylyScreen itinerary={legacySavedPlan ? null : itinerary} request={activeRequest} messages={askMessages} setMessages={setAskMessages} onApply={applyAskAction} onPlan={() => setScreen("planner")} />}
+    {screen === "adjust" && itinerary && <AdjustmentScreen itinerary={itinerary} request={activeRequest} action={adjustmentAction} targetStopId={targetStopId} candidateId={candidateId} budget={adjustmentBudget} onBack={() => setScreen("itinerary")} onAction={setAdjustmentAction} onTarget={(value) => { setTargetStopId(value); setCandidateId(null); }} onCandidate={setCandidateId} onBudget={setAdjustmentBudget} onSubmit={applyAdjustment} />}
+    {screen === "conflict" && <ConstraintScreen message={message ?? "These constraints cannot produce a reliable route."} request={request} onEdit={() => setScreen("planner")} onIncreaseBudget={() => { setRequest((current) => ({ ...current, totalBudgetUsd: Math.min(10_000, current.totalBudgetUsd + 25) })); setScreen("planner"); }} onAddHour={() => { setDurationHours(Math.min(24, hoursFor(request) + 1)); setScreen("planner"); }} />}
     {screen === "error" && <ErrorScreen message={message ?? "The service is temporarily unavailable."} onRetry={() => void generate()} onEdit={() => setScreen("planner")} />}
-    {screen === "profile" && <ProfileScreen session={session} avatar={avatar} request={request} savedPlans={savedPlans} favoriteCount={favoriteIds.length} onOpenFavorites={() => { setExplorePlaceId(null); setScreen("favorites"); }} onLoadPlans={loadSavedPlans} onBack={() => setScreen("planner")} onOpenPlan={openSavedPlan} onDeletePlan={(id) => void deleteSavedPlan(id)} onSaveDefaults={saveDefaults} onSaveProfile={saveProfile} onSignOut={() => void handleSignOut()} />}
+    {screen === "profile" && <ProfileScreen session={session} avatar={avatar} request={request} savedPlans={savedPlans} favoriteCount={favoriteIds.length} onOpenFavorites={() => { setExplorePlaceId(null); setScreen("favorites"); }} onLoadPlans={loadSavedPlans} onBack={() => setScreen("planner")} onOpenPlan={openSavedPlan} planActions={planActions} onSaveDefaults={saveDefaults} onSaveProfile={saveProfile} onSignOut={() => void handleSignOut()} />}
     {showNav && <BottomNav active={activeTab} onNavigate={navigate} />}
     {planNudge && <aside key={planNudge} aria-live="polite" className="wayly-nudge fixed bottom-[86px] left-1/2 z-40 w-[calc(100%-32px)] max-w-[358px] rounded-[22px] border border-line bg-white p-4 shadow-sheet"><div className="flex items-start gap-3"><span className="grid size-11 shrink-0 place-items-center rounded-2xl bg-sel text-pine"><Sparkles className="size-5" /></span><div className="flex-1"><strong className="block text-sm font-extrabold">Start with a plan ✨</strong><p className="mt-1 text-xs leading-5 text-muted-ink">Create a plan first, then your {planNudge === "itinerary" ? "itinerary" : "costs and sources"} will appear here.</p></div><button type="button" onClick={() => setPlanNudge(null)} aria-label="Dismiss prompt" className="text-lg leading-5 text-muted-ink">×</button></div><button type="button" onClick={() => { setPlanNudge(null); setScreen("planner"); window.scrollTo({ top: 0, behavior: "smooth" }); }} className="mt-3 h-10 w-full rounded-xl bg-pine text-sm font-bold text-white">Create a plan</button></aside>}
   </div>
-  <OverlaySheets sheet={sheet} setSheet={setSheet} request={request} setRequest={setRequest} preferenceKey={preferenceKey} selectedSegment={selectedSegment} itinerary={itinerary} selectedTransport={selectedTransport} setSelectedTransport={setSelectedTransport} handoffProvider={handoffProvider} setHandoffProvider={setHandoffProvider} feedbackDraft={feedbackDraft} setFeedbackDraft={setFeedbackDraft} feedbackSubmitting={feedbackSubmitting} submitFeedback={submitFeedback} copyHandoff={copyHandoff} authReason={authReason} authDisabled={session.status === "disabled"} />
+  <OverlaySheets sheet={sheet} setSheet={setSheet} request={request} setRequest={setRequest} preferenceKey={preferenceKey} selectedSegment={selectedSegment} itinerary={itinerary} legacySavedPlan={legacySavedPlan} selectedTransport={selectedTransport} setSelectedTransport={setSelectedTransport} handoffProvider={handoffProvider} setHandoffProvider={setHandoffProvider} feedbackDraft={feedbackDraft} setFeedbackDraft={setFeedbackDraft} feedbackSubmitting={feedbackSubmitting} submitFeedback={submitFeedback} copyHandoff={copyHandoff} authReason={authReason} authDisabled={session.status === "disabled"} />
   {toast && <output aria-live="polite" className="fixed inset-x-5 bottom-28 z-[60] mx-auto max-w-[350px] rounded-2xl bg-ink px-4 py-3 text-center text-sm text-white shadow-xl">{toast}</output>}
   </main>;
 }
@@ -404,6 +457,7 @@ function PlannerScreen({ request, setRequest, setDurationHours, openCity, openPr
         </div>
         <PlanTile icon={Footprints} label="Pace" onClick={() => openPreference("walking")}>{preferenceText(request, "walking")}</PlanTile>
       </div>
+      {(() => { const holiday = nycHolidayFor(request.date); return holiday && <p role="note" className={`mt-2 flex items-start gap-1.5 rounded-xl px-3 py-2 text-[11px] leading-4 ${holiday.severity === "closures" ? "bg-rust/10 text-rust" : "bg-[#fffaf0] text-[#8a5a16]"}`}><CalendarDays className="mt-px size-3.5 shrink-0" /><span><strong>{holiday.name}.</strong> {holiday.severity === "closures" ? "Many places close or keep holiday hours — Wayly's hours are regular weekly hours." : "Some places keep holiday hours."}</span></p>; })()}
 
       <SectionCard className="space-y-3 p-3.5">
         <div className="flex items-center justify-between">
@@ -416,14 +470,14 @@ function PlannerScreen({ request, setRequest, setDurationHours, openCity, openPr
 
       <SectionCard className="p-3.5">
         <label className="flex items-center gap-1.5 text-[13px] font-bold text-ink" htmlFor="trip-intent"><Sparkles className="size-4 text-pine" />Anything specific?</label>
-        <HashtagInput id="trip-intent" value={request.intentText} onChange={(intentText) => setRequest((current) => ({ ...current, intentText }))} maxLength={300} placeholder="e.g. #history #food — a relaxed afternoon near the water" />
+        <HashtagInput id="trip-intent" value={request.intentText} onChange={(intentText) => setRequest((current) => ({ ...current, intentText }))} maxLength={300} placeholder="See MoMA and Central Park" />
         <p className="text-right text-[10px] text-muted-ink">{request.intentText.length} / 300</p>
       </SectionCard>
 
-      <SectionCard className="overflow-hidden">{(["transport", "dining", "accessibility"] as const).map((key) => <button key={key} type="button" onClick={() => openPreference(key)} className="flex min-h-[52px] w-full items-center justify-between border-b border-line px-3.5 text-left last:border-0"><span className="text-[13px] font-semibold text-ink">{preferences[key].title}</span><span className="flex items-center gap-1 text-xs font-medium text-muted-ink">{preferenceText(request, key)}<ChevronRight className="size-4" /></span></button>)}</SectionCard>
+      <SectionCard className="overflow-hidden">{(["transport", "dining", "weather", "accessibility"] as const).map((key) => <button key={key} type="button" onClick={() => openPreference(key)} className="flex min-h-[52px] w-full items-center justify-between border-b border-line px-3.5 text-left last:border-0"><span className="text-[13px] font-semibold text-ink">{preferences[key].title}</span><span className="flex items-center gap-1 text-xs font-medium text-muted-ink">{preferenceText(request, key)}<ChevronRight className="size-4" /></span></button>)}</SectionCard>
 
       <Button size="lg" onClick={onGenerate} className="h-14 w-full rounded-[18px] bg-pine text-base font-bold shadow-cta hover:bg-pine-dark"><Sparkles className="size-[18px]" />Create my plan</Button>
-      <p className="flex items-center justify-center gap-1.5 text-xs font-medium text-muted-ink"><ShieldCheck className="size-3.5 text-pine" />Every stop is curated and source-linked</p>
+      <p className="flex items-center justify-center gap-1.5 text-xs font-medium text-muted-ink"><ShieldCheck className="size-3.5 text-pine" />Catalog places are source-linked; live listings are labeled if used</p>
 
       <div className="pt-5"><div className="mb-3 flex items-end justify-between"><div><p className="text-[11px] font-bold uppercase tracking-[0.1em] text-rust">Looking for ideas?</p><h2 className="mt-0.5 text-[19px] font-extrabold text-ink">Explore NYC places</h2></div><button type="button" onClick={onExplore} className="flex items-center gap-1 text-xs font-bold text-pine">View all<ChevronRight className="size-4" /></button></div><div className="flex gap-3 overflow-x-auto pb-2">{publishedPlaces.slice(0, 4).map((place) => <button key={place.id} type="button" onClick={() => onExplorePlace(place.id)} className="w-[156px] shrink-0 overflow-hidden rounded-[20px] border border-line bg-white text-left shadow-card"><PlaceImage place={place} width={320} className="relative h-[112px] w-full" /><span className="block px-3 py-2.5"><strong className="line-clamp-2 min-h-10 text-[13px] font-bold leading-5 text-ink">{place.name}</strong><span className="mt-1 flex items-center gap-1 truncate text-[11px] text-muted-ink"><MapPin className="size-3 shrink-0" />{place.neighborhood}</span></span></button>)}</div></div>
     </section>
@@ -432,58 +486,67 @@ function PlannerScreen({ request, setRequest, setDurationHours, openCity, openPr
 
 /* ---------- 02 — Itinerary (Figma: 02 — Itinerary) ---------- */
 
-function ItineraryScreen({ itinerary, previousItinerary, plannedPlaces, mode, intentParse, request, selectedTransport, onBack, onOpenDetail, onOpenTransport, onAdjust, onSave, saved, saving, onFeedback, onClearChange, showToast }: { itinerary: Itinerary; previousItinerary: Itinerary | null; plannedPlaces: NycPlace[]; mode: PlanMode | null; intentParse: IntentParse | null; request: PlanRequest; selectedTransport: Record<string, TransportMode>; onBack: () => void; onOpenDetail: (index: number) => void; onOpenTransport: (segment: TransportSegment) => void; onAdjust: (action?: AdjustmentAction) => void; onSave: () => void; saved: boolean; saving: boolean; onFeedback: () => void; onClearChange: () => void; showToast: (value: string) => void }) {
+function ItineraryScreen({ itinerary, previousItinerary, plannedPlaces, mode, intentParse, request, legacySavedPlan, selectedTransport, onBack, onOpenDetail, onOpenTransport, onAdjust, onPreferIndoor, onSave, saved, saving, onFeedback, onClearChange, showToast }: { itinerary: Itinerary; previousItinerary: Itinerary | null; plannedPlaces: NycPlace[]; mode: PlanMode | null; intentParse: IntentParse | null; request: PlanRequest; legacySavedPlan: boolean; selectedTransport: Record<string, TransportMode>; onBack: () => void; onOpenDetail: (index: number) => void; onOpenTransport: (segment: TransportSegment) => void; onAdjust: (action?: AdjustmentAction, targetStopId?: string) => void; onPreferIndoor: () => void; onSave: () => void; saved: boolean; saving: boolean; onFeedback: () => void; onClearChange: () => void; showToast: (value: string) => void }) {
+  const [showWeatherDetails, setShowWeatherDetails] = useState(false);
   const previousIds = new Set(previousItinerary?.stops.map((stop) => stop.placeId) ?? []);
+  const unknownHoursIndex = itinerary.stops.findIndex((stop) => stop.hoursStatus === "unknown");
+  const unknownHoursCount = itinerary.stops.filter((stop) => stop.hoursStatus === "unknown").length;
+  const unavailableIndex = itinerary.stops.findIndex((stop) => stop.dataOrigin === "curated" && !publishedPlaces.some((place) => place.id === stop.placeId));
+  const unavailableCount = itinerary.stops.filter((stop) => stop.dataOrigin === "curated" && !publishedPlaces.some((place) => place.id === stop.placeId)).length;
+  const outdoorIndex = itinerary.stops.findIndex((stop) => placeSetting(stop.place) === "outdoor");
+  const outdoorCount = itinerary.weather?.wet ? itinerary.stops.filter((stop) => placeSetting(stop.place) === "outdoor").length : 0;
+  const openingDelayWarning = itinerary.warnings.find((warning) => warning.startsWith("The day starts at ") && warning.endsWith(" opens."));
+  const holiday = legacySavedPlan ? null : nycHolidayFor(request.date);
+  const noticeCount = Number(Boolean(holiday)) + Number(legacySavedPlan) + Number(unavailableCount > 0) + Number(Boolean(openingDelayWarning)) + Number(unknownHoursCount > 0) + Number(outdoorCount > 0) + Number(!legacySavedPlan && !itinerary.weather && request.weatherPreference !== "ignore");
   return <div className="pb-28">
     {/* Live map (Leaflet) sits behind the sheet */}
-    <div className="sticky top-0 isolate z-0 h-[380px]">
-      <RouteMapClient places={plannedPlaces} route={itinerary.routeGeometry?.coordinates} className="wayly-map-sheet size-full bg-sage" topInset={70} bottomInset={60} />
+    <div className="sticky top-0 isolate z-0 h-[320px]">
+      <RouteMapClient places={plannedPlaces} route={itinerary.routeGeometry?.coordinates} className="wayly-map-sheet size-full bg-sage" topInset={100} bottomInset={100} />
       <div className="pointer-events-none absolute inset-x-0 top-0 z-10 flex items-center justify-between px-4 pt-[max(14px,env(safe-area-inset-top))]">
         <span className="pointer-events-auto"><FloatingButton label="Back to planner" onClick={onBack}><ChevronLeft className="size-5" /></FloatingButton></span>
-        <span className="pointer-events-auto"><FloatingButton label="Share itinerary" onClick={() => showToast("Export and sharing are reserved for a later release.")}><Share className="size-[18px]" /></FloatingButton></span>
+        <span className="pointer-events-auto flex gap-2.5"><FloatingButton label={saved ? "Plan saved" : saving ? "Saving plan" : "Save plan"} onClick={onSave}>{saving ? <Loader2 className="size-[18px] animate-spin" /> : saved ? <BookmarkCheck className="size-[18px] text-pine" /> : <Bookmark className="size-[18px]" />}</FloatingButton><FloatingButton label="Share itinerary" onClick={() => legacySavedPlan ? showToast("This older plan has no saved travel date. Create a new plan before sharing the full itinerary.") : unavailableCount > 0 ? showToast("This route includes a stop no longer recommended. Replace it before sharing.") : void shareContent(buildItineraryShareText(itinerary, { date: request.date, partySize: request.partySize }), showToast, "Itinerary copied")}><Share className="size-[18px]" /></FloatingButton></span>
       </div>
-      <span className="absolute bottom-12 right-4 z-10 inline-flex items-center gap-2 rounded-[14px] bg-white px-3 py-2 text-xs font-semibold text-ink shadow-float"><Route className="size-4 text-pine" />{itinerary.estimatedWalkKm} km walking{itinerary.routeSource === "geoapify" ? "" : " · est."}</span>
+      {noticeCount > 0 && <button type="button" onClick={() => document.getElementById("trip-notices")?.scrollIntoView({ behavior: "smooth", block: "start" })} className="absolute bottom-12 left-4 z-10 rounded-[14px] bg-[#fffaf0] px-3 py-2 text-xs font-bold text-[#8a5a16] shadow-float"><AlertTriangle className="mr-1 inline size-3.5" />{noticeCount} {noticeCount === 1 ? "thing" : "things"} to check</button>}
+      <span className="absolute bottom-12 right-4 z-10 inline-flex max-w-[62%] items-center gap-2 rounded-[14px] bg-white px-3 py-2 text-xs font-semibold text-ink shadow-float"><Route className="size-4 shrink-0 text-pine" /><span className="truncate">{travelSummary(itinerary)}</span></span>
     </div>
 
     <section className="relative z-10 -mt-8 rounded-t-[28px] bg-soft px-5 pb-6 pt-2.5 shadow-sheet">
       <div className="mx-auto h-[5px] w-10 rounded-full bg-line" />
       {previousItinerary && <div className="mt-4 rounded-2xl border border-pine/25 bg-sel p-3.5"><p className="flex items-center gap-1.5 text-sm font-bold text-pine"><Check className="size-4" />Your itinerary was updated</p><p className="mt-1 text-xs leading-5 text-[#4a6b63]">Highlighted stops changed; unaffected stops are kept when possible.</p><button type="button" onClick={onClearChange} className="mt-2 text-xs font-bold text-pine">Dismiss</button></div>}
       <div className="mt-4 flex items-start justify-between gap-3">
-        <div><p className="text-[11px] font-bold tracking-[0.08em] text-rust">YOUR ROUTE · {formatShortDate(request.date).toUpperCase()}</p><h1 className="mt-0.5 text-2xl font-extrabold tracking-[-0.02em] text-ink">Your day in NYC</h1></div>
+        <div><p className="text-[11px] font-bold tracking-[0.08em] text-rust">{legacySavedPlan ? "SAVED ROUTE · DATE NOT RECORDED" : `YOUR ROUTE · ${formatShortDate(request.date).toUpperCase()}`}</p><h1 className="mt-0.5 text-[22px] font-extrabold leading-7 tracking-[-0.02em] text-ink">{routeTitle(itinerary)}</h1><p className="mt-1 text-[13px] font-semibold text-muted-ink">{itinerary.stops.length} {itinerary.stops.length === 1 ? "stop" : "stops"} · {legacySavedPlan ? "time not recorded" : `${hoursFor(request)} hours`} · {legacySavedPlan ? `~$${itinerary.estimatedTotalSpendUsd.max} est.` : `$${itinerary.estimatedTotalSpendUsd.max} of $${request.totalBudgetUsd}`}</p></div>
         <button type="button" onClick={() => onAdjust("replace")} className="inline-flex min-h-10 shrink-0 items-center gap-1.5 rounded-full bg-pine px-3.5 text-[13px] font-bold text-white shadow-cta"><SlidersHorizontal className="size-4" />Adjust route</button>
       </div>
       <div className="mt-2.5 flex flex-wrap gap-1.5">
-        {mode === "ai_structured"
-          ? <span className="inline-flex items-center gap-1 rounded-full bg-pine px-2.5 py-1 text-[11px] font-bold text-white"><Sparkles className="size-3" />AI-picked route</span>
-          : <span className="inline-flex items-center gap-1 rounded-full bg-sage px-2.5 py-1 text-[11px] font-bold text-muted-ink"><ShieldCheck className="size-3" />Rule-based route</span>}
-        <span className="inline-flex items-center gap-1 rounded-full bg-sage px-2.5 py-1 text-[11px] font-bold text-muted-ink"><Route className="size-3" />{itinerary.routeSource === "geoapify" ? "Street-routed legs" : itinerary.routeSource === "partial" ? "Some legs street-routed" : "Estimated legs"}</span>
+        {mode === "ai_structured" && <span className="inline-flex items-center gap-1 rounded-full bg-pine px-2.5 py-1 text-[11px] font-bold text-white"><Sparkles className="size-3" />AI-picked route</span>}
         {itinerary.stops.some((stop) => stop.dataOrigin === "realtime_geoapify") && <span className="inline-flex items-center gap-1 rounded-full bg-rust/10 px-2.5 py-1 text-[11px] font-bold text-rust"><Info className="size-3" />Includes live listings</span>}
+        {itinerary.weather && <button type="button" onClick={() => setShowWeatherDetails((shown) => !shown)} aria-expanded={showWeatherDetails} className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-bold ${itinerary.weather.wet ? "bg-[#e6eef8] text-[#1d4f8f]" : "bg-sage text-muted-ink"}`}>{weatherChipText(itinerary.weather)}<ChevronDown className="size-3" /></button>}
+      </div>
+      {showWeatherDetails && itinerary.weather && <div className="mt-2 rounded-2xl border border-line bg-white p-3 text-xs leading-5 text-muted-ink"><p>{itinerary.weather.note}</p><p className="mt-1">Checked {new Date(itinerary.weather.fetchedAt).toLocaleString("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}. {request.weatherPreference === "ignore" ? "Weather did not change this route." : "Weather may change before your trip."}</p>{!legacySavedPlan && request.weatherPreference !== "prefer_indoor" && <button type="button" onClick={onPreferIndoor} className="mt-2 font-bold text-pine">Re-plan with indoor stops →</button>}</div>}
+      <div id="trip-notices" className="scroll-mt-20">
+      {holiday && <div className={`mt-3 rounded-2xl border p-3 text-xs leading-5 ${holiday.severity === "closures" ? "border-rust/30 bg-rust/10 text-rust" : "border-[#f2deb7] bg-[#fffaf0] text-[#8a5a16]"}`}><p className="font-bold"><CalendarDays className="mr-1 inline size-3.5" />{holiday.name} · {formatShortDate(request.date)}</p><p className="mt-0.5">{holiday.note}</p></div>}
+      {legacySavedPlan && <div className="mt-3 rounded-2xl border border-[#f2deb7] bg-[#fffaf0] p-3 text-xs leading-5 text-[#8a5a16]">This older saved plan does not include its travel date, party size or budget. You can view its stops and cost estimates, but confirm trip details and create a new plan before sharing or adjusting it.</div>}
+      {unavailableCount > 0 && <button type="button" onClick={() => onOpenDetail(unavailableIndex)} className="mt-3 block w-full rounded-2xl border border-rust/30 bg-rust/10 p-3 text-left text-xs font-semibold leading-5 text-rust">{unavailableCount} {unavailableCount === 1 ? "stop is" : "stops are"} no longer recommended in the current catalog. Check its source and replace it before travel →</button>}
+      {!legacySavedPlan && (openingDelayWarning || unknownHoursCount > 0 || outdoorCount > 0 || (!itinerary.weather && request.weatherPreference !== "ignore")) && <div className="mt-3 space-y-2 rounded-2xl border border-[#f2deb7] bg-[#fffaf0] p-3 text-xs leading-5 text-[#8a5a16]">
+        {openingDelayWarning && <button type="button" onClick={() => onOpenDetail(0)} className="block w-full text-left font-semibold">{openingDelayWarning} View first stop →</button>}
+        {unknownHoursCount > 0 && <button type="button" onClick={() => onOpenDetail(unknownHoursIndex)} className="block w-full text-left font-semibold">{unknownHoursCount} {unknownHoursCount === 1 ? "stop has" : "stops have"} unverified hours · check before travel →</button>}
+        {outdoorCount > 0 && <div className="flex items-center justify-between gap-2"><button type="button" onClick={() => onOpenDetail(outdoorIndex)} className="text-left font-semibold">Wet forecast · {outdoorCount} outdoor {outdoorCount === 1 ? "stop" : "stops"} →</button><button type="button" onClick={onPreferIndoor} className="shrink-0 font-bold text-pine">Plan indoors</button></div>}
+        {!itinerary.weather && request.weatherPreference !== "ignore" && <p>Weather forecast was not used for this route. {request.weatherPreference === "prefer_indoor" ? "Your indoor preference still applied." : "Check again closer to your trip."}</p>}
+      </div>}
       </div>
       {intentParse && intentParse.detectedSignals.length > 0 && <p className="mt-2 text-xs leading-5 text-muted-ink">{intentParse.note}</p>}
-      <div className="mt-3.5 grid grid-cols-3 gap-2">
-        <Stat icon={MapPin} value={`${itinerary.stops.length} stops`} onClick={() => onAdjust("replace")} label="Swap a stop" />
-        <Stat icon={Clock3} value={`${hoursFor(request)} hours`} onClick={() => onAdjust("shorten")} label="Shorten the day" />
-        <Stat icon={WalletCards} value={`$${itinerary.estimatedTotalSpendUsd.max} / $${request.totalBudgetUsd}`} onClick={() => onAdjust("budget")} label="Change the budget" />
-      </div>
-      <div className="mt-2 grid grid-cols-3 gap-2" aria-label="Adjust this route">
-        {([{ action: "replace", label: "Swap a stop", icon: RefreshCw }, { action: "shorten", label: "Shorter day", icon: Clock3 }, { action: "budget", label: "Set budget", icon: WalletCards }] as const).map(({ action, label, icon: Icon }) => <button key={action} type="button" onClick={() => onAdjust(action)} className="inline-flex min-h-9 items-center justify-center gap-1 rounded-full bg-sel px-2 text-[12px] font-bold text-pine"><Icon className="size-3.5 shrink-0" />{label}</button>)}
-      </div>
 
       <div className="mt-3.5">{itinerary.stops.map((stop, index) => { const place = stop.place; const changed = Boolean(previousItinerary && !previousIds.has(stop.placeId)); const segment = itinerary.transportSegments[index]; return <div key={stop.id}>
         <StopRow stop={stop} place={place} index={index} highlighted={index === 0 || changed} changed={changed} onClick={() => onOpenDetail(index)} />
+        {stop.hoursStatus === "unknown" && <div className="flex items-center justify-end gap-3 px-2 pb-1 pt-1 text-[11px]"><span className="mr-auto font-semibold text-[#8a5a16]">Hours need a check</span><a href={stop.sourceUrl} target="_blank" rel="noopener noreferrer" className="font-bold text-pine">View source</a>{!legacySavedPlan && <button type="button" onClick={() => onAdjust("replace", stop.id)} className="font-bold text-pine">Swap stop</button>}</div>}
         {segment && <LegConnector segment={segment} selectedMode={selectedTransport[segment.toStopId] ?? segment.recommendedMode} onOpen={() => onOpenTransport(segment)} />}
       </div>; })}</div>
+      <WholeRouteLink itinerary={itinerary} />
 
       <div className="mt-4 rounded-2xl bg-sel p-3.5"><p className="flex items-center gap-1.5 text-xs font-bold text-pine"><ShieldCheck className="size-4" />Evidence and planning boundary</p><p className="mt-1.5 text-[11px] leading-5 text-[#4a6b63]">{itinerary.warnings.join(" ")}</p><p className="mt-1.5 text-[10px] text-muted-ink">{mode === "ai_structured" ? "AI-picked from a code-checked shortlist" : "Rule-based route"} · {itinerary.version}</p></div>
       <div className="mt-4 grid grid-cols-2 gap-2"><Button variant="outline" onClick={onSave} disabled={saving} className={`h-11 rounded-2xl border-line ${saved ? "bg-sel text-pine" : "bg-white text-pine"}`}>{saving ? <Loader2 className="animate-spin" /> : saved ? <Check /> : <Bookmark />}{saved ? "Saved" : "Save plan"}</Button><Button variant="outline" onClick={onFeedback} className="h-11 rounded-2xl border-line bg-white text-ink"><Star />Rate itinerary</Button></div>
     </section>
   </div>;
-}
-
-function Stat({ icon: Icon, value, onClick, label }: { icon: typeof MapPin; value: string; onClick?: () => void; label?: string }) {
-  const body = <><Icon className="size-3.5 shrink-0 text-pine" /><span className="truncate">{value}</span></>;
-  const style = "flex min-h-9 items-center justify-center gap-1.5 rounded-xl border border-line bg-white px-2 text-xs font-bold text-ink";
-  return onClick ? <button type="button" onClick={onClick} aria-label={label ? `${value} — ${label}` : value} className={`${style} transition hover:border-pine active:bg-sel`}>{body}</button> : <span className={style}>{body}</span>;
 }
 
 function StopRow({ stop, place, index, highlighted, changed, onClick }: { stop: ItineraryStop; place: NycPlace; index: number; highlighted: boolean; changed: boolean; onClick: () => void }) {
@@ -495,10 +558,19 @@ function StopRow({ stop, place, index, highlighted, changed, onClick }: { stop: 
     <span className="min-w-0 flex-1">
       <strong className="block truncate text-[15px] font-bold text-ink">{place.name}</strong>
       <span className="mt-1 flex items-center gap-1 truncate text-xs font-medium text-muted-ink"><MapPin className="size-3.5 shrink-0" />{place.neighborhood}</span>
-      <span className="mt-1.5 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs"><span className="flex items-center gap-1 font-semibold text-pine"><Clock3 className="size-3.5" />{stop.time} – {addMinutes(stop.time, stop.durationMinutes)}</span><span className="font-medium text-muted-ink">{stop.expectedSpendUsd ? `${stop.spendEstimated ? "~" : ""}$${stop.expectedSpendUsd}` : "Free"}</span>{stop.dataOrigin === "realtime_geoapify" && <span className="rounded-full bg-rust/10 px-2 py-0.5 text-[10px] font-bold text-rust">Live listing</span>}{changed && <span className="rounded-full bg-rust/10 px-2 py-0.5 text-[10px] font-bold text-rust">Updated</span>}</span>
+      <span className="mt-1.5 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs"><span className="flex items-center gap-1 font-semibold text-pine"><Clock3 className="size-3.5" />{formatTimeRange(stop.time, stop.durationMinutes)}</span><span className="font-medium text-muted-ink">{stop.expectedSpendUsd ? `${stop.spendEstimated ? "~" : ""}$${stop.expectedSpendUsd}` : "Free"}</span>{stop.dataOrigin === "realtime_geoapify" && <span className="rounded-full bg-rust/10 px-2 py-0.5 text-[10px] font-bold text-rust">Live listing</span>}{changed && <span className="rounded-full bg-rust/10 px-2 py-0.5 text-[10px] font-bold text-rust">Updated</span>}{stop.hoursStatus === "unknown" && <span className="rounded-full bg-[#fff4df] px-2 py-0.5 text-[10px] font-bold text-[#8a5a16]">Hours not verified</span>}{isAgeRestricted(place) && <span className="rounded-full bg-ink/10 px-2 py-0.5 text-[10px] font-bold text-ink">21+</span>}</span>
     </span>
     <ChevronRight className="size-[18px] shrink-0 text-muted-ink" />
   </button>;
+}
+
+/** Whole day as one Google Maps route; Google caps waypoints at 9, so very long days drop the extra middle stops. */
+function WholeRouteLink({ itinerary, className = "mt-3" }: { itinerary: Itinerary; className?: string }) {
+  if (itinerary.stops.some((stop) => stop.dataOrigin === "curated" && !publishedPlaces.some((place) => place.id === stop.placeId))) return <p className={`${className} rounded-2xl border border-rust/25 bg-rust/10 p-3 text-xs leading-5 text-rust`}>Whole-route map link unavailable: this saved route includes a stop no longer recommended. Check or replace it before traveling.</p>;
+  const href = itineraryRouteUrl(itinerary);
+  if (!href) return null;
+  const dropped = Math.max(0, itinerary.stops.length - 11); // origin + 9 waypoints + destination
+  return <a href={href} target="_blank" rel="noopener noreferrer" className={`${className} flex min-h-11 w-full items-center justify-center gap-1.5 rounded-2xl border border-line bg-white px-3 text-[13px] font-bold text-pine`}><Route className="size-4" />Open whole route in Google Maps{dropped > 0 ? ` (${dropped} stops omitted)` : ""}<ExternalLink className="size-3.5" /></a>;
 }
 
 function LegConnector({ segment, selectedMode, onOpen }: { segment: TransportSegment; selectedMode: TransportMode; onOpen: () => void }) {
@@ -511,15 +583,21 @@ function LegConnector({ segment, selectedMode, onOpen }: { segment: TransportSeg
 
 /* ---------- 03 — Stop detail (Figma: 03 — Stop detail) ---------- */
 
-function StopDetailScreen({ itinerary, index, selectedTransport, onBack, onSave, onOpenTransport, showToast }: { itinerary: Itinerary; index: number; selectedTransport: Record<string, TransportMode>; onBack: () => void; onSave: () => void; onOpenTransport: (segment: TransportSegment) => void; showToast: (value: string) => void }) {
+function StopDetailScreen({ itinerary, index, date, selectedTransport, onBack, onSave, onSwap, onOpenTransport, showToast }: { itinerary: Itinerary; index: number; date: string | null; selectedTransport: Record<string, TransportMode>; onBack: () => void; onSave: () => void; onSwap?: (stopId: string) => void; onOpenTransport: (segment: TransportSegment) => void; showToast: (value: string) => void }) {
   const stop = itinerary.stops[index]; const place = stop.place;
+  const unavailable = stop.dataOrigin === "curated" && !publishedPlaces.some((item) => item.id === stop.placeId);
   const heroImage = usePlaceImage(place, 1000);
   if (!place) return null;
   const nextLeg = itinerary.transportSegments[index];
   const arrivingLeg = itinerary.transportSegments[index - 1];
   const category = categoryLabel[place.interests[0]] ?? place.interests[0];
+  const holiday = date ? nycHolidayFor(date) : null;
+  const dayHours = date ? intervalsFor(place, date) : null;
+  const lastClose = dayHours?.length ? dayHours[dayHours.length - 1].close : null;
+  const hoursFact = holiday?.severity === "closures" ? { value: "Holiday", label: "Check hours" } : dayHours === null ? { value: "Check", label: "Hours unverified" } : !lastClose ? { value: "Closed", label: "That day" } : { value: formatClock(lastClose === "24:00" ? "00:00" : lastClose).replace(":00 ", " "), label: "Closes" };
   const rows: Array<{ icon: typeof MapPin; title: string; body: string; href?: string }> = [
     { icon: stop.reasonSource === "ai" ? Sparkles : FileText, title: stop.reasonSource === "ai" ? "Why it's on your route · AI" : "Why it's on your route", body: stop.reason },
+    ...(stop.hoursNote ? [{ icon: Clock3, title: holiday ? `Opening hours · ${holiday.name}` : stop.hoursStatus === "within_hours" ? "Opening hours · verified" : "Opening hours", body: `${twelveHourText(stop.hoursNote)}${holiday ? " — regular hours; holiday hours may differ, check the source." : ""}`, href: stop.hoursStatus === "within_hours" ? place.hoursSourceUrl : undefined }] : []),
     { icon: Info, title: "Access note", body: place.accessNote },
     { icon: Tag, title: "Budget note", body: place.priceNote },
     { icon: ExternalLink, title: `Source · ${place.sourceName}`, body: `${hostname(place.sourceUrl)} · ${place.dataOrigin === "realtime_geoapify" ? "retrieved" : "reviewed"} ${place.reviewedOn}`, href: place.sourceUrl },
@@ -530,7 +608,7 @@ function StopDetailScreen({ itinerary, index, selectedTransport, onBack, onSave,
       <div className="absolute inset-x-0 top-0 h-[150px] bg-gradient-to-b from-ink/55 to-transparent" />
       <div className="absolute inset-x-0 top-0 flex items-center justify-between px-4 pt-[max(14px,env(safe-area-inset-top))]">
         <FloatingButton label="Back" onClick={onBack}><ChevronLeft className="size-5" /></FloatingButton>
-        <div className="flex gap-2.5"><FloatingButton label="Save" onClick={onSave}><Bookmark className="size-[18px]" /></FloatingButton><FloatingButton label="Share" onClick={() => showToast("Sharing is reserved for a later release.")}><Share className="size-[18px]" /></FloatingButton></div>
+        <div className="flex gap-2.5"><FloatingButton label="Save" onClick={onSave}><Bookmark className="size-[18px]" /></FloatingButton><FloatingButton label="Share" onClick={() => unavailable ? showToast("This stop is no longer recommended. Check its current status before sharing.") : void shareContent(buildStopShareText(stop, { endTime: addMinutes(stop.time, stop.durationMinutes) }), showToast, "Stop copied")}><Share className="size-[18px]" /></FloatingButton></div>
       </div>
       {heroImage.image && <a href={heroImage.image.creditUrl} target="_blank" rel="noreferrer" className="absolute bottom-11 right-4 rounded-full bg-ink/55 px-2.5 py-1 text-[11px] font-semibold text-white backdrop-blur">Image credit</a>}
     </div>
@@ -539,21 +617,25 @@ function StopDetailScreen({ itinerary, index, selectedTransport, onBack, onSave,
       <h1 className="text-[26px] font-extrabold leading-[31px] tracking-[-0.02em] text-ink">{place.name}</h1>
       <div className="flex flex-wrap gap-2">
         <span className="inline-flex items-center gap-1.5 rounded-xl border border-line bg-white px-2.5 py-2 text-xs font-semibold text-ink"><MapPin className="size-3.5 text-pine" />{place.neighborhood}</span>
-        <span className="inline-flex items-center gap-1.5 rounded-xl border border-line bg-white px-2.5 py-2 text-xs font-semibold text-ink"><Clock3 className="size-3.5 text-pine" />{stop.time} – {addMinutes(stop.time, stop.durationMinutes)}</span>
+        <span className="inline-flex items-center gap-1.5 rounded-xl border border-line bg-white px-2.5 py-2 text-xs font-semibold text-ink"><Clock3 className="size-3.5 text-pine" />{formatTimeRange(stop.time, stop.durationMinutes)}</span>
+        {isAgeRestricted(place) && <span className="inline-flex items-center gap-1.5 rounded-xl border border-ink/15 bg-ink/5 px-2.5 py-2 text-xs font-bold text-ink">21+ · bring ID</span>}
       </div>
       <div className="grid grid-cols-4 gap-2">
         <Fact icon={Clock3} value={`${stop.durationMinutes}m`} label="Visit" />
-        <Fact icon={WalletCards} value={stop.expectedSpendUsd ? `${stop.spendEstimated ? "~" : ""}$${stop.expectedSpendUsd}` : "Free"} label={stop.spendEstimated ? "Estimate" : "Allowance"} />
+        <Fact icon={WalletCards} value={stop.expectedSpendUsd ? `~$${stop.expectedSpendUsd}` : "Free"} label={stop.expectedSpendUsd ? "Est. spend" : "Admission"} />
         <Fact icon={nextLeg ? Footprints : Check} value={nextLeg ? `${nextLeg.estimatedMinutes.min}–${nextLeg.estimatedMinutes.max}m` : "End"} label={nextLeg ? "Next leg" : "Last stop"} />
-        <Fact icon={stop.dataOrigin === "realtime_geoapify" ? Info : ShieldCheck} value={stop.dataOrigin === "realtime_geoapify" ? "Live" : "Linked"} label={stop.dataOrigin === "realtime_geoapify" ? "Not reviewed" : "Source"} />
+        <Fact icon={Clock3} value={hoursFact.value} label={hoursFact.label} />
       </div>
       <div className="overflow-hidden rounded-[20px] border border-line bg-white">{rows.map(({ icon: Icon, title, body, href }) => { const inner = <><span className="grid size-9 shrink-0 place-items-center rounded-[11px] bg-sage text-pine"><Icon className="size-[17px]" /></span><span className="min-w-0 flex-1"><strong className="block text-sm font-bold text-ink">{title}</strong><span className="mt-0.5 block text-xs leading-[18px] text-muted-ink">{body}</span></span>{href && <ChevronRight className="size-4 shrink-0 text-muted-ink" />}</>; return href ? <a key={title} href={href} target="_blank" rel="noreferrer" className="flex items-center gap-3 border-b border-line px-3.5 py-3 last:border-0">{inner}</a> : <div key={title} className="flex items-center gap-3 border-b border-line px-3.5 py-3 last:border-0">{inner}</div>; })}</div>
       {stop.dataOrigin === "realtime_geoapify" && <div className="rounded-2xl border border-rust/25 bg-rust/5 p-3.5 text-xs leading-5 text-rust"><Info className="mr-1 inline size-3.5" />Live map listing from OpenStreetMap. Wayly hasn&apos;t reviewed it{stop.spendEstimated ? ", and its spend is a category estimate" : ""} — confirm before you go.</div>}
       <div className="rounded-2xl border border-[#f2deb7] bg-[#fffaf0] p-3.5 text-xs leading-5 text-[#8a5a16]"><AlertTriangle className="mr-1 inline size-3.5" />Hours, reservations, tickets, and on-site conditions are not live. Check the source on the day of travel.</div>
     </section>
     <div className="fixed inset-x-0 bottom-0 z-30 border-t border-line bg-white/95 px-5 pb-[max(18px,env(safe-area-inset-bottom))] pt-3 backdrop-blur"><div className="mx-auto flex max-w-[350px] gap-2.5">
-      <button type="button" aria-label="Getting here" onClick={() => arrivingLeg ? onOpenTransport(arrivingLeg) : showToast("This is your first stop — start here.")} className="grid size-14 shrink-0 place-items-center rounded-[18px] bg-sel text-pine">{arrivingLeg ? <TransportIcon mode={selectedTransport[arrivingLeg.toStopId] ?? arrivingLeg.recommendedMode} className="size-5" /> : <Navigation className="size-5" />}</button>
-      <Button size="lg" onClick={onBack} className="h-14 flex-1 rounded-[18px] bg-pine text-base font-bold hover:bg-pine-dark"><ArrowLeft className="size-[18px]" />Back to itinerary</Button>
+      {arrivingLeg
+        ? <button type="button" onClick={() => onOpenTransport(arrivingLeg)} className="flex h-14 flex-1 items-center justify-center gap-1.5 rounded-[18px] bg-pine px-2 text-sm font-bold text-white"><TransportIcon mode={selectedTransport[arrivingLeg.toStopId] ?? arrivingLeg.recommendedMode} className="size-4" />Directions here</button>
+        : <a href={googleMapsFromCurrentLocationUrl({ latitude: place.latitude, longitude: place.longitude })} target="_blank" rel="noopener noreferrer" className="flex h-14 flex-1 items-center justify-center gap-1.5 rounded-[18px] bg-pine px-2 text-sm font-bold text-white"><Navigation className="size-4" />Navigate here</a>}
+      {onSwap ? <Button size="lg" variant="outline" onClick={() => onSwap(stop.id)} className="h-14 flex-1 rounded-[18px] border-line bg-white text-sm font-bold text-pine"><RefreshCw className="size-4" />Swap this stop</Button>
+        : <Button size="lg" variant="outline" onClick={onBack} className="h-14 flex-1 rounded-[18px] border-line bg-white text-sm font-bold text-pine"><ArrowLeft className="size-4" />Back to itinerary</Button>}
     </div></div>
   </div>;
 }
@@ -564,19 +646,19 @@ function Fact({ icon: Icon, value, label }: { icon: typeof MapPin; value: string
 
 /* ---------- 04 — Budget & sources (Figma: 04 — Budget & sources) ---------- */
 
-function BudgetSourcesScreen({ itinerary, request, focus, avatar, onProfile, onPlan, onOpenDetail }: { itinerary: Itinerary | null; request: PlanRequest; focus: "budget" | "sources"; avatar: string | null; onProfile: () => void; onPlan: () => void; onOpenDetail: (index: number) => void }) {
+function BudgetSourcesScreen({ itinerary, request, legacySavedPlan, focus, avatar, onProfile, onPlan, onOpenDetail }: { itinerary: Itinerary | null; request: PlanRequest; legacySavedPlan: boolean; focus: "budget" | "sources"; avatar: string | null; onProfile: () => void; onPlan: () => void; onOpenDetail: (index: number) => void }) {
   const sourcesRef = useRef<HTMLDivElement>(null);
   useEffect(() => { if (focus === "sources") sourcesRef.current?.scrollIntoView({ block: "start" }); }, [focus]);
-  const header = <div className="flex items-end justify-between px-5 pt-[max(18px,env(safe-area-inset-top))]"><div><p className="text-[13px] font-semibold text-muted-ink">{formatShortDate(request.date)} · {request.partySize} {request.partySize === 1 ? "adult" : "adults"}</p><h1 className="text-[30px] font-extrabold tracking-[-0.02em] text-ink">Costs & sources</h1></div><AvatarBubble avatar={avatar} onClick={onProfile} className={`mb-1 size-[38px] ${avatar ? "" : "!bg-sel"}`} /></div>;
+  const header = <div className="flex items-end justify-between px-5 pt-[max(18px,env(safe-area-inset-top))]"><div><p className="text-[13px] font-semibold text-muted-ink">{legacySavedPlan ? "Saved route" : `${formatShortDate(request.date)} · ${request.partySize} ${request.partySize === 1 ? "adult" : "adults"}`}</p><h1 className="text-[30px] font-extrabold tracking-[-0.02em] text-ink">Costs & sources</h1></div><AvatarBubble avatar={avatar} onClick={onProfile} className={`mb-1 size-[38px] ${avatar ? "" : "!bg-sel"}`} /></div>;
   if (!itinerary) return <div className="pb-28">{header}<div className="mx-5 mt-6 rounded-3xl bg-white p-6 text-center shadow-card"><div className="mx-auto grid size-14 place-items-center rounded-2xl bg-sel text-pine"><ChartPie className="size-7" /></div><p className="mt-4 text-base font-bold text-ink">No plan yet</p><p className="mt-1 text-sm leading-6 text-muted-ink">Create a plan to see its budget breakdown and every linked source.</p><Button onClick={onPlan} className="mt-4 h-11 rounded-2xl bg-pine px-5 hover:bg-pine-dark"><Sparkles />Create my plan</Button></div></div>;
 
   const transportCost = itinerary.transportSegments.reduce((total, segment) => total + (segment.estimatedCostUsd ? (segment.estimatedCostUsd.min + segment.estimatedCostUsd.max) / 2 : 0), 0);
   const slices = [
     ...itinerary.stops.map((stop, index) => ({ label: `${index + 1}. ${stop.name.replace(/\s*\([^)]*\)\s*$/, "")}`, value: stop.expectedSpendUsd, estimated: stop.spendEstimated, color: chartColors[index % chartColors.length] })),
-    { label: "Transit & taxis", value: Math.round(transportCost), estimated: true, color: chartColors[5] },
+    { label: itinerary.transportSegments.length && itinerary.transportSegments.every((segment) => segment.recommendedMode === "walk") ? "Walking" : "Transit & taxis", value: Math.round(transportCost), estimated: true, color: chartColors[5], zeroLabel: "$0" },
   ];
   const total = itinerary.estimatedTotalSpendUsd.max;
-  const remaining = request.totalBudgetUsd - total;
+  const remaining = legacySavedPlan ? null : request.totalBudgetUsd - total;
   const chartTotal = slices.reduce((sum, slice) => sum + slice.value, 0);
   const radius = 52; const circumference = 2 * Math.PI * radius; let offset = 0;
 
@@ -587,12 +669,12 @@ function BudgetSourcesScreen({ itinerary, request, focus, avatar, onProfile, onP
           <circle cx="64" cy="64" r={radius} fill="none" stroke="#edf3ed" strokeWidth="18" />
           {chartTotal > 0 && slices.filter((slice) => slice.value > 0).map((slice) => { const length = (slice.value / chartTotal) * circumference; const gap = 2; const dash = Math.max(0, length - gap); const element = <circle key={slice.label} cx="64" cy="64" r={radius} fill="none" stroke={slice.color} strokeWidth="18" strokeDasharray={`${dash} ${circumference - dash}`} strokeDashoffset={-offset} />; offset += length; return element; })}
         </svg>
-        <div className="absolute inset-0 grid place-content-center text-center"><strong className="text-[22px] font-extrabold leading-none text-ink">${total}</strong><small className="mt-1 text-[11px] font-medium text-muted-ink">of ${request.totalBudgetUsd}</small></div>
+        <div className="absolute inset-0 grid place-content-center text-center"><strong className="text-[22px] font-extrabold leading-none text-ink">${total}</strong><small className="mt-1 text-[11px] font-medium text-muted-ink">{legacySavedPlan ? "estimated total" : `of $${request.totalBudgetUsd}`}</small></div>
       </div>
-      <ul className="min-w-0 flex-1 space-y-2">{slices.map((slice) => <li key={slice.label} className="flex items-center gap-2 text-[13px]"><span className="size-2.5 shrink-0 rounded-full" style={{ background: slice.color }} /><span className="line-clamp-2 min-w-0 flex-1 font-medium leading-4 text-ink" title={slice.label}>{slice.label}</span><span className="font-bold text-ink">{slice.value ? `${slice.estimated ? "~" : ""}$${slice.value}` : "Free"}</span></li>)}</ul>
+      <ul className="min-w-0 flex-1 space-y-2">{slices.map((slice) => <li key={slice.label} className="flex items-center gap-2 text-[13px]"><span className="size-2.5 shrink-0 rounded-full" style={{ background: slice.color }} /><span className="line-clamp-2 min-w-0 flex-1 font-medium leading-4 text-ink" title={slice.label}>{slice.label}</span><span className="font-bold text-ink">{slice.value ? `${slice.estimated ? "~" : ""}$${slice.value}` : ("zeroLabel" in slice && slice.zeroLabel) || "Free"}</span></li>)}</ul>
     </div>
-    <div className="mt-4 h-2 overflow-hidden rounded-full bg-line"><div className={`h-full rounded-full ${remaining >= 0 ? "bg-pine" : "bg-rust"}`} style={{ width: `${Math.min(100, request.totalBudgetUsd ? (total / request.totalBudgetUsd) * 100 : 100)}%` }} /></div>
-    <p className={`mt-2 flex items-center gap-1.5 text-[13px] font-semibold ${remaining >= 0 ? "text-pine" : "text-rust"}`}>{remaining >= 0 ? <CircleCheck className="size-4" /> : <CircleAlert className="size-4" />}{remaining >= 0 ? `$${remaining} left — you're under budget` : `$${-remaining} over the trip budget`}</p>
+    {remaining !== null && <><div className="mt-4 h-2 overflow-hidden rounded-full bg-line"><div className={`h-full rounded-full ${remaining >= 0 ? "bg-pine" : "bg-rust"}`} style={{ width: `${Math.min(100, request.totalBudgetUsd ? (total / request.totalBudgetUsd) * 100 : 100)}%` }} /></div>
+    <p className={`mt-2 flex items-center gap-1.5 text-[13px] font-semibold ${remaining >= 0 ? "text-pine" : "text-rust"}`}>{remaining >= 0 ? <CircleCheck className="size-4" /> : <CircleAlert className="size-4" />}{remaining >= 0 ? `$${remaining} left — you're under budget` : `$${-remaining} over the trip budget`}</p></>}
     <p className="mt-1 text-[11px] text-muted-ink">Estimate range ${itinerary.estimatedTotalSpendUsd.min}–${itinerary.estimatedTotalSpendUsd.max}; planning allowances, not live prices.</p>
   </div>;
 
@@ -616,38 +698,38 @@ function BudgetSourcesScreen({ itinerary, request, focus, avatar, onProfile, onP
 
 const LOADING_STEPS = [
   { label: "Reading your request", detail: "Places, areas and #tags you wrote" },
-  { label: "Checking date, budget and pace", detail: "Only places your group can afford" },
-  { label: "Shortlisting places that fit", detail: "Up to 8 source-linked candidates" },
-  { label: "AI picks the best route", detail: "Then code re-checks every stop" },
-  { label: "Routing the streets", detail: "Walking, transit and timing between stops" },
+  { label: "Checking date, budget and hours", detail: "Finding places that fit your trip" },
+  { label: "Building a checked route", detail: "Estimating travel time and stop order" },
 ] as const;
-/** When each step ticks (ms). The last step keeps spinning until the plan arrives. */
-const LOADING_TICKS = [700, 1600, 2700, 5200];
 
-function LoadingScreen({ request, onCancel }: { request: PlanRequest; onCancel: () => void }) {
-  const [done, setDone] = useState(0);
-  useEffect(() => {
-    const timers = LOADING_TICKS.map((ms, index) => window.setTimeout(() => setDone(index + 1), ms));
-    return () => timers.forEach((timer) => window.clearTimeout(timer));
-  }, []);
+function LoadingScreen({ request, stage, onCancel }: { request: PlanRequest; stage: number; onCancel: () => void }) {
   const tags = parseHashtags(request.intentText); // only tags the user typed, not saved defaults
-  const progress = Math.min(96, 8 + done * 22);
+  const [animated, setAnimated] = useState({ stage: 0, value: 8 });
+  useEffect(() => {
+    if (stage >= LOADING_STEPS.length) return;
+    const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    if (reducedMotion) { const timer = window.setTimeout(() => setAnimated({ stage, value: 45 }), 0); return () => window.clearTimeout(timer); }
+    const started = performance.now();
+    const timer = window.setInterval(() => setAnimated({ stage, value: Math.min(92, 8 + 84 * (1 - Math.exp(-(performance.now() - started) / 4000))) }), 150);
+    return () => window.clearInterval(timer);
+  }, [stage]);
   return <div className="flex min-h-dvh flex-col bg-[#fcfaf5]"><AppHeader onBack={onCancel} title="Planning" />
     <div className="flex flex-1 flex-col px-6 pb-8 pt-4">
       <div className="mx-auto grid size-16 place-items-center rounded-3xl bg-sel text-pine"><Compass className="size-8 animate-[spin_6s_linear_infinite]" /></div>
       <h1 className="mt-5 text-center text-xl font-extrabold text-ink">Building your NYC day</h1>
-      <div className="mx-auto mt-3 h-1.5 w-40 overflow-hidden rounded-full bg-line" role="progressbar" aria-valuenow={progress} aria-valuemin={0} aria-valuemax={100}><div className="h-full rounded-full bg-pine transition-[width] duration-700 ease-out" style={{ width: `${progress}%` }} /></div>
-      <ol className="mt-6 space-y-2.5" aria-live="polite">
+      <output className="mt-2 block text-center text-xs leading-5 text-muted-ink">Checking places, timing and costs. Your result will say how the route was made.</output>
+      <ol className="mt-6 space-y-2.5">
         {LOADING_STEPS.map((step, index) => {
-          if (index > done) return null;
-          const complete = index < done;
-          return <li key={step.label} className={`wayly-step-in flex items-center gap-3 rounded-2xl border bg-white px-4 py-3 ${complete ? "border-line" : "border-pine/40 shadow-card"}`}>
-            <span className={`grid size-7 shrink-0 place-items-center rounded-full ${complete ? "bg-pine text-white" : "bg-sel text-pine"}`}>{complete ? <Check key="done" className="wayly-check-pop size-4" strokeWidth={3} /> : <Loader2 className="size-4 animate-spin" />}</span>
-            <span className="min-w-0 flex-1"><span className={`block text-sm font-bold ${complete ? "text-ink" : "text-pine"}`}>{step.label}</span><span className="block text-[11px] text-muted-ink">{index === 0 && tags.length ? tags.map((tag) => `#${categoryLabel[tag]?.toLowerCase() ?? tag}`).join("  ") : step.detail}</span></span>
+          const progress = stage > index ? 100 : stage === index ? animated.stage === stage ? animated.value : 8 : 0;
+          return <li key={step.label} className="rounded-2xl border border-line bg-white px-4 py-3">
+            <div className="flex items-center gap-3"><span className="grid size-7 shrink-0 place-items-center rounded-full bg-sel"><span className="size-2 rounded-full bg-pine" /></span>
+              <span className="min-w-0 flex-1"><span className="block text-sm font-bold text-ink">{step.label}</span><span className="block text-[11px] text-muted-ink">{index === 0 && tags.length ? tags.map((tag) => `#${categoryLabel[tag]?.toLowerCase() ?? tag}`).join("  ") : step.detail}</span></span></div>
+            <progress aria-label={step.label} aria-valuetext={stage > index ? "Complete" : stage === index ? "In progress" : "Waiting"} value={progress} max={100} className="sr-only" />
+            <div aria-hidden="true" className="mt-3 h-1.5 overflow-hidden rounded-full bg-sel"><div className="h-full rounded-full bg-pine transition-[width] duration-150 ease-linear motion-reduce:transition-none" style={{ width: `${progress}%` }} /></div>
           </li>;
         })}
       </ol>
-      <div className="mt-6 rounded-2xl bg-white p-4 text-xs text-muted-ink shadow-card"><p className="font-semibold text-ink">This trip</p><p className="mt-1.5">{formatDate(request.date)} · {hoursFor(request)} hours · {request.partySize} {request.partySize === 1 ? "traveler" : "travelers"} · ${request.totalBudgetUsd} total budget</p>{request.intentText.trim() && <p className="mt-1.5 line-clamp-2 text-ink">“{request.intentText.trim()}”</p>}</div>
+      <div className="mt-6 rounded-2xl bg-white p-4 text-xs text-muted-ink shadow-card"><p className="font-semibold text-ink">This trip</p><p className="mt-1.5">{formatDate(request.date)} · around {formatClock(resolveTimeWindowPolicy(request).startTime)} · {hoursFor(request)} hours · {request.partySize} {request.partySize === 1 ? "traveler" : "travelers"} · ${request.totalBudgetUsd} total budget</p>{request.intentText.trim() && <p className="mt-1.5 line-clamp-2 text-ink">“{request.intentText.trim()}”</p>}</div>
     </div>
     <div className="px-5 pb-[max(24px,env(safe-area-inset-bottom))]"><button type="button" onClick={onCancel} className="min-h-11 w-full text-sm text-muted-ink underline-offset-4 hover:underline">Cancel and keep inputs</button></div>
   </div>;
@@ -663,9 +745,16 @@ function AdjustmentScreen({ itinerary, request, action, targetStopId, candidateI
   </section><div className="fixed inset-x-0 bottom-0 z-30 border-t border-[#edf3ed] bg-white/95 px-5 pb-[max(16px,env(safe-area-inset-bottom))] pt-2 backdrop-blur"><div className="mx-auto max-w-[350px]"><Button size="lg" onClick={onSubmit} className="h-12 w-full rounded-2xl bg-[#185e56] hover:bg-[#124a45]"><RefreshCw />Update itinerary</Button></div></div></div>;
 }
 
-function ConstraintScreen({ message, request, onEdit, onRelax }: { message: string; request: PlanRequest; onEdit: () => void; onRelax: () => void }) { return <div className="flex min-h-dvh flex-col bg-[#fffdf8]"><AppHeader onBack={onEdit} title="Adjust constraints" /><div className="flex flex-1 flex-col justify-center px-6 pb-20"><div className="grid size-14 place-items-center rounded-2xl bg-[#fff0d9] text-[#b45309]"><AlertTriangle className="size-7" /></div><h1 className="mt-5 text-xl font-bold text-[#0d2940]">These constraints conflict</h1><p className="mt-2 text-sm leading-6 text-[#58707c]">{message}</p><div className="mt-6 rounded-2xl bg-white p-4"><p className="text-xs font-semibold text-[#3e5563]">Practical next steps</p><ul className="mt-3 space-y-3 text-xs leading-5 text-[#58707c]"><li>· Increase the total budget or reduce the party size</li><li>· Reduce the number of places within the available time</li><li>· Relax preferences where current source evidence is limited</li></ul><p className="mt-3 text-[10px] text-[#8a9aa3]">Current: {hoursFor(request)} hours · ${request.totalBudgetUsd} total budget</p></div></div><div className="space-y-2 px-5 pb-[max(24px,env(safe-area-inset-bottom))]"><Button size="lg" onClick={onRelax} className="h-12 w-full rounded-2xl bg-[#185e56] hover:bg-[#124a45]">Apply a relaxed suggestion</Button><Button variant="ghost" onClick={onEdit} className="h-11 w-full rounded-xl text-[#58707c]">Edit inputs</Button></div></div>; }
+function ConstraintScreen({ message, request, onEdit, onIncreaseBudget, onAddHour }: { message: string; request: PlanRequest; onEdit: () => void; onIncreaseBudget: () => void; onAddHour: () => void }) {
+  const evidenceLimited = /accessib|vegetarian/i.test(message);
+  return <div className="flex min-h-dvh flex-col bg-[#fffdf8]"><AppHeader onBack={onEdit} title="Adjust constraints" /><div className="flex flex-1 flex-col justify-center px-6 pb-20"><div className="grid size-14 place-items-center rounded-2xl bg-[#fff0d9] text-[#b45309]"><AlertTriangle className="size-7" /></div><h1 className="mt-5 text-xl font-bold text-[#0d2940]">These constraints conflict</h1><p className="mt-2 text-sm leading-6 text-[#58707c]">{message}</p><div className="mt-6 rounded-2xl bg-white p-4"><p className="text-xs font-semibold text-[#3e5563]">{evidenceLimited ? "Review this requirement" : "Choose one change to try"}</p><p className="mt-2 text-xs leading-5 text-[#58707c]">{evidenceLimited ? "More time or money cannot verify accessibility or dietary needs. Check venues directly, or edit your request if you choose to." : "We will keep your accessibility and dining requests unless you change them yourself."}</p><p className="mt-3 text-[10px] text-[#8a9aa3]">Current: {hoursFor(request)} hours · ${request.totalBudgetUsd} total budget</p></div></div><div className="space-y-2 px-5 pb-[max(24px,env(safe-area-inset-bottom))]">
+    {!evidenceLimited && request.totalBudgetUsd <= 9_975 && <Button size="lg" variant="outline" onClick={onIncreaseBudget} className="h-12 w-full rounded-2xl border-line bg-white text-pine">Increase budget to ${request.totalBudgetUsd + 25}</Button>}
+    {!evidenceLimited && hoursFor(request) < 24 && <Button size="lg" variant="outline" onClick={onAddHour} className="h-12 w-full rounded-2xl border-line bg-white text-pine">Allow {hoursFor(request) + 1} hours instead</Button>}
+    <Button size="lg" onClick={onEdit} className="h-12 w-full rounded-2xl bg-[#185e56] hover:bg-[#124a45]">Review all trip details</Button>
+  </div></div>;
+}
 function ErrorScreen({ message, onRetry, onEdit }: { message: string; onRetry: () => void; onEdit: () => void }) { return <div className="flex min-h-dvh flex-col bg-[#fffdfd]"><AppHeader onBack={onEdit} title="Something went wrong" /><div className="flex flex-1 flex-col justify-center px-6 pb-20"><div className="grid size-14 place-items-center rounded-2xl bg-[#fff0f0] text-[#b42318]"><CircleAlert className="size-7" /></div><h1 className="mt-5 text-xl font-bold text-[#0d2940]">Planning is unavailable</h1><p className="mt-2 text-sm leading-6 text-[#58707c]">{message}</p></div><div className="space-y-2 px-5 pb-[max(24px,env(safe-area-inset-bottom))]"><Button size="lg" onClick={onRetry} className="h-12 w-full rounded-2xl bg-[#185e56] hover:bg-[#124a45]">Try again</Button><Button variant="ghost" onClick={onEdit} className="h-11 w-full rounded-xl text-[#58707c]">Edit inputs</Button></div></div>; }
-function ProfileScreen({ session, avatar, request, savedPlans, favoriteCount, onOpenFavorites, onLoadPlans, onBack, onOpenPlan, onDeletePlan, onSaveDefaults, onSaveProfile, onSignOut }: { session: SessionState; avatar: string | null; request: PlanRequest; savedPlans: SavedPlan[] | null; favoriteCount: number; onOpenFavorites: () => void; onLoadPlans: () => void; onBack: () => void; onOpenPlan: (plan: SavedPlan) => void; onDeletePlan: (id: string) => void; onSaveDefaults: (value: SavedPreferences) => Promise<boolean>; onSaveProfile: (name: string, emoji: string | null) => Promise<boolean>; onSignOut: () => void }) {
+function ProfileScreen({ session, avatar, request, savedPlans, favoriteCount, onOpenFavorites, onLoadPlans, onBack, onOpenPlan, planActions, onSaveDefaults, onSaveProfile, onSignOut }: { session: SessionState; avatar: string | null; request: PlanRequest; savedPlans: SavedPlan[] | null; favoriteCount: number; onOpenFavorites: () => void; onLoadPlans: () => void; onBack: () => void; onOpenPlan: (plan: SavedPlan) => void; planActions: SavedPlanActions; onSaveDefaults: (value: SavedPreferences) => Promise<boolean>; onSaveProfile: (name: string, emoji: string | null) => Promise<boolean>; onSignOut: () => void }) {
   const [editorOpen, setEditorOpen] = useState(false);
   const authed = session.status === "authed";
   const needPlans = authed && savedPlans === null;
@@ -706,20 +795,8 @@ function ProfileScreen({ session, avatar, request, savedPlans, favoriteCount, on
       <Button variant="outline" onClick={() => setEditorOpen(true)} className="mt-2.5 h-10 w-full rounded-xl border-line bg-sel text-pine">Edit profile and defaults</Button>
     </SectionCard>
 
-    <div>
-      <div className="flex items-center justify-between pb-2"><h2 className="text-[17px] font-extrabold text-ink">Saved plans</h2>{savedPlans && <span className="text-xs font-semibold text-muted-ink">{savedPlans.length}</span>}</div>
-      {savedPlans === null ? <div className="grid h-20 place-items-center text-muted-ink"><Loader2 className="size-5 animate-spin" /></div>
-        : savedPlans.length === 0 ? <div className="rounded-2xl border border-dashed border-line bg-white p-5 text-center"><Bookmark className="mx-auto size-6 text-pine" /><p className="mt-2 text-sm font-bold text-ink">No saved plans yet</p><p className="mt-1 text-xs text-muted-ink">Tap “Save plan” on any itinerary to keep it here.</p></div>
-        : <div className="space-y-2">{savedPlans.map((plan) => { const first = plan.itinerary.stops[0]?.place; return <div key={plan.id} className="flex items-center gap-3 rounded-[20px] border border-line bg-white p-2.5 shadow-card">
-          <button type="button" onClick={() => onOpenPlan(plan)} className="flex min-w-0 flex-1 items-center gap-3 text-left">
-            {first ? <PlaceImage place={first} width={200} className="relative size-[60px] shrink-0 rounded-[14px]" /> : <span className="size-[60px] shrink-0 rounded-[14px] bg-sage" />}
-            <span className="min-w-0 flex-1"><strong className="line-clamp-2 text-sm font-bold leading-5 text-ink">{plan.title}</strong><span className="mt-1 flex items-center gap-1.5 text-[11px] font-medium text-muted-ink">{plan.planMode === "ai_structured" && <Sparkles className="size-3 text-pine" />}{plan.itinerary.stops.length} stops · saved {formatShortDate(plan.createdAt.slice(0, 10))}</span></span>
-          </button>
-          <button type="button" aria-label={`Delete ${plan.title}`} onClick={() => onDeletePlan(plan.id)} className="grid size-9 shrink-0 place-items-center rounded-full text-muted-ink hover:bg-rust/10 hover:text-rust"><Trash2 className="size-4" /></button>
-        </div>; })}</div>}
-    </div>
+    <SavedPlansSection plans={savedPlans} actions={planActions} onOpenPlan={onOpenPlan} />
 
-    <button type="button" onClick={replayOnboarding} className="w-full py-2 text-center text-xs font-semibold text-pine">View app introduction</button>
     <Button variant="outline" onClick={onSignOut} className="h-12 w-full rounded-2xl border-line bg-white text-rust"><LogOut />Sign out</Button>
   </section>{editorOpen && <ProfileEditor session={session} avatar={avatar} request={request} onClose={() => setEditorOpen(false)} onSaveDefaults={onSaveDefaults} onSaveProfile={onSaveProfile} />}</>;
 }
@@ -737,15 +814,24 @@ function ProfileEditor({ session, avatar, request, onClose, onSaveDefaults, onSa
 }
 function ScoreGroup({ label, value, onChange }: { label: string; value: number; onChange: (value: number) => void }) { return <div><p className="text-xs font-semibold text-[#3e5563]">{label}</p><div className="mt-2 flex gap-1">{[1, 2, 3, 4, 5].map((score) => <button key={score} type="button" onClick={() => onChange(score)} aria-label={`${label}: ${score} out of 5`} className={`grid size-9 place-items-center rounded-lg ${score <= value ? "text-[#e4a72d]" : "text-[#d9dde3]"}`}><Star className="size-6" fill="currentColor" /></button>)}</div></div>; }
 
-function OverlaySheets({ sheet, setSheet, request, setRequest, preferenceKey, selectedSegment, itinerary, selectedTransport, setSelectedTransport, handoffProvider, setHandoffProvider, feedbackDraft, setFeedbackDraft, feedbackSubmitting, submitFeedback, copyHandoff, authReason, authDisabled }: { sheet: SheetName; setSheet: (value: SheetName) => void; request: PlanRequest; setRequest: Dispatch<SetStateAction<PlanRequest>>; preferenceKey: PreferenceKey; selectedSegment: TransportSegment | null; itinerary: Itinerary | null; selectedTransport: Record<string, TransportMode>; setSelectedTransport: Dispatch<SetStateAction<Record<string, TransportMode>>>; handoffProvider: string | null; setHandoffProvider: (value: string | null) => void; feedbackDraft: { satisfaction: number; trust: number; issueType: string; note: string }; setFeedbackDraft: Dispatch<SetStateAction<{ satisfaction: number; trust: number; issueType: string; note: string }>>; feedbackSubmitting: boolean; submitFeedback: () => void; copyHandoff: () => Promise<void>; authReason: AuthReason; authDisabled: boolean }) {
+function OverlaySheets({ sheet, setSheet, request, setRequest, preferenceKey, selectedSegment, itinerary, legacySavedPlan, selectedTransport, setSelectedTransport, handoffProvider, setHandoffProvider, feedbackDraft, setFeedbackDraft, feedbackSubmitting, submitFeedback, copyHandoff, authReason, authDisabled }: { sheet: SheetName; setSheet: (value: SheetName) => void; request: PlanRequest; setRequest: Dispatch<SetStateAction<PlanRequest>>; preferenceKey: PreferenceKey; selectedSegment: TransportSegment | null; itinerary: Itinerary | null; legacySavedPlan: boolean; selectedTransport: Record<string, TransportMode>; setSelectedTransport: Dispatch<SetStateAction<Record<string, TransportMode>>>; handoffProvider: string | null; setHandoffProvider: (value: string | null) => void; feedbackDraft: { satisfaction: number; trust: number; issueType: string; note: string }; setFeedbackDraft: Dispatch<SetStateAction<{ satisfaction: number; trust: number; issueType: string; note: string }>>; feedbackSubmitting: boolean; submitFeedback: () => void; copyHandoff: () => Promise<void>; authReason: AuthReason; authDisabled: boolean }) {
   const activeTransport = selectedSegment ? selectedTransport[selectedSegment.toStopId] ?? selectedSegment.recommendedMode : "walk";
   const from = itinerary?.stops.find((stop) => stop.id === selectedSegment?.fromStopId)?.name ?? "Start"; const to = itinerary?.stops.find((stop) => stop.id === selectedSegment?.toStopId)?.name ?? "Destination";
-  const preference = preferences[preferenceKey]; const currentValue = preferenceKey === "accessibility" ? String(request.accessibility) : String(request[preferenceKey === "transport" ? "transportPreference" : preferenceKey === "walking" ? "walkingPreference" : "dining"]);
+  const fromPlace = itinerary?.stops.find((stop) => stop.id === selectedSegment?.fromStopId)?.place; const toPlace = itinerary?.stops.find((stop) => stop.id === selectedSegment?.toStopId)?.place;
+  const fromPoint = fromPlace && Number.isFinite(fromPlace.latitude) && Number.isFinite(fromPlace.longitude) ? { latitude: fromPlace.latitude, longitude: fromPlace.longitude, name: from } : null;
+  const toPoint = toPlace && Number.isFinite(toPlace.latitude) && Number.isFinite(toPlace.longitude) ? { latitude: toPlace.latitude, longitude: toPlace.longitude, name: to } : null;
+  const modeNote = activeTransport === "walk" ? "walking" : activeTransport === "public_transit" ? "transit" : "driving";
+  const handoffLinks = fromPoint && toPoint ? [
+    { provider: "Google Maps", href: googleMapsDirectionsUrl(fromPoint, toPoint, activeTransport), note: `Opens ${modeNote} directions` },
+    { provider: "Apple Maps", href: appleMapsDirectionsUrl(fromPoint, toPoint, activeTransport), note: `Opens ${modeNote} directions` },
+    { provider: "Citymapper", href: citymapperDirectionsUrl(fromPoint, toPoint), note: "Opens directions · Citymapper suggests the mode" },
+  ] : [];
+  const preference = preferences[preferenceKey]; const currentValue = preferenceKey === "accessibility" ? String(request.accessibility) : preferenceKey === "weather" ? request.weatherPreference ?? "auto" : String(request[preferenceKey === "transport" ? "transportPreference" : preferenceKey === "walking" ? "walkingPreference" : "dining"]);
   return <>
     <Sheet open={sheet === "city"} onOpenChange={(open) => !open && setSheet(null)}><SheetContent side="bottom" className="max-h-[80dvh] rounded-t-[28px] bg-soft"><SheetHeader className="px-5 pt-7"><SheetTitle>Choose city</SheetTitle><SheetDescription>Only New York City has a published catalog in this preview.</SheetDescription></SheetHeader><div className="px-5 pb-5"><button type="button" onClick={() => setSheet(null)} className="flex min-h-14 w-full items-center justify-between rounded-2xl border border-[#185e56] bg-[#e3f0ea] px-4 text-left"><span><strong className="block text-sm text-[#185e56]">New York City</strong><small className="mt-1 block text-[11px] text-[#4a6b63]">Supported · published source catalog</small></span><Check className="size-5 text-[#185e56]" /></button>{["Boston", "Philadelphia", "Chicago"].map((city) => <div key={city} className="mt-2 flex min-h-14 items-center justify-between rounded-2xl bg-[#f5f0e6] px-4 text-sm text-[#8a9aa3]"><span>{city}</span><small>Coming later</small></div>)}</div></SheetContent></Sheet>
-    <Sheet open={sheet === "preferences"} onOpenChange={(open) => !open && setSheet(null)}><SheetContent side="bottom" className="rounded-t-[28px] bg-soft"><SheetHeader className="px-5 pt-7"><SheetTitle>{preference.title}</SheetTitle><SheetDescription>Your choice is used as a planning constraint.</SheetDescription></SheetHeader><div className="space-y-2 px-5 pb-5">{preference.options.map((option) => <button key={option.value} type="button" onClick={() => { setRequest((current) => preferenceKey === "accessibility" ? { ...current, accessibility: option.value === "true" } : preferenceKey === "transport" ? { ...current, transportPreference: option.value as PlanRequest["transportPreference"] } : preferenceKey === "walking" ? { ...current, walkingPreference: option.value as PlanRequest["walkingPreference"] } : { ...current, dining: option.value as PlanRequest["dining"] }); setSheet(null); }} className={`flex min-h-12 w-full items-center justify-between rounded-xl border px-3.5 text-left ${currentValue === option.value ? "border-[#185e56] bg-[#e3f0ea] text-[#185e56]" : "border-[#dde3dc] text-[#3e5563]"}`}><span><strong className="block text-sm font-medium">{option.label}</strong>{option.note && <small className="mt-1 block max-w-[260px] text-[10px] leading-4 text-[#8a9aa3]">{option.note}</small>}</span>{currentValue === option.value && <Check className="size-4" />}</button>)}</div></SheetContent></Sheet>
-    <Sheet open={sheet === "transport"} onOpenChange={(open) => !open && setSheet(null)}><SheetContent side="bottom" className="max-h-[86dvh] rounded-t-[28px] bg-soft"><SheetHeader className="px-5 pt-7"><SheetTitle>Choose a travel mode</SheetTitle><SheetDescription>{from} → {to} · planning estimates only</SheetDescription></SheetHeader>{selectedSegment && <div className="space-y-2 px-5 pb-6">{(["walk", "public_transit", "taxi"] as const).map((item) => { const chosen = activeTransport === item; const amount = transportEstimate(item, selectedSegment, request.partySize); return <button key={item} type="button" onClick={() => setSelectedTransport((current) => ({ ...current, [selectedSegment.toStopId]: item }))} className={`flex w-full items-center gap-3 rounded-2xl border p-3.5 text-left ${chosen ? "border-[#185e56] bg-[#e3f0ea]" : "border-[#dde3dc]"}`}><span className="grid size-10 place-items-center rounded-xl bg-white text-[#185e56]"><TransportIcon mode={item} className="size-5" /></span><span className="flex-1"><strong className="block text-sm text-[#0d2940]">{transportLabel(item)}</strong><small className="mt-1 block text-[11px] text-[#58707c]">{amount}</small></span>{chosen && <Check className="size-4 text-[#185e56]" />}</button>; })}<Button size="lg" onClick={() => { setHandoffProvider(null); setSheet("handoff"); }} className="mt-3 h-12 w-full rounded-2xl bg-[#185e56] hover:bg-[#124a45]"><Navigation />Continue in maps</Button><p className="text-center text-[10px] leading-4 text-[#8a9aa3]">A map provider owns live routes, fares, and execution; Wayly does not initiate navigation, rides, or payment.</p></div>}</SheetContent></Sheet>
-    <Sheet open={sheet === "handoff"} onOpenChange={(open) => !open && setSheet(null)}><SheetContent side="bottom" className="rounded-t-[28px] bg-soft"><SheetHeader className="px-5 pt-7"><SheetTitle>Continue in maps</SheetTitle><SheetDescription>{from} → {to}</SheetDescription></SheetHeader><div className="px-5 pb-6">{handoffProvider ? <div><div className="rounded-2xl bg-[#edf3ed] p-4"><p className="text-sm font-semibold text-[#185e56]">{handoffProvider}</p><p className="mt-2 text-xs leading-5 text-[#4a6b63]">Wayly would hand off the endpoints and travel mode. The map provider owns live routing, price, and execution.</p></div><p className="mt-4 text-xs leading-5 text-[#58707c]">This local preview does not open a deep link. Copy the endpoints and search in your preferred map.</p><Button size="lg" onClick={() => void copyHandoff()} className="mt-4 h-12 w-full rounded-2xl bg-[#185e56] hover:bg-[#124a45]"><Copy />Copy route endpoints</Button></div> : <div className="space-y-2">{["Google Maps", "Apple Maps", "Citymapper"].map((provider) => <button key={provider} type="button" onClick={() => setHandoffProvider(provider)} className="flex min-h-13 w-full items-center justify-between rounded-2xl border border-[#dde3dc] px-4 text-left"><span><strong className="block text-sm text-[#0d2940]">{provider}</strong><small className="mt-1 block text-[11px] text-[#8a9aa3]">Preview only · no external launch</small></span><ChevronRight className="size-4 text-[#8a9aa3]" /></button>)}</div>}</div></SheetContent></Sheet>
+    <Sheet open={sheet === "preferences"} onOpenChange={(open) => !open && setSheet(null)}><SheetContent side="bottom" className="rounded-t-[28px] bg-soft"><SheetHeader className="px-5 pt-7"><SheetTitle>{preference.title}</SheetTitle><SheetDescription>Your choice is used as a planning constraint.</SheetDescription></SheetHeader><div className="space-y-2 px-5 pb-5">{preference.options.map((option) => <button key={option.value} type="button" onClick={() => { setRequest((current) => preferenceKey === "accessibility" ? { ...current, accessibility: option.value === "true" } : preferenceKey === "weather" ? { ...current, weatherPreference: option.value as NonNullable<PlanRequest["weatherPreference"]> } : preferenceKey === "transport" ? { ...current, transportPreference: option.value as PlanRequest["transportPreference"] } : preferenceKey === "walking" ? { ...current, walkingPreference: option.value as PlanRequest["walkingPreference"] } : { ...current, dining: option.value as PlanRequest["dining"] }); setSheet(null); }} className={`flex min-h-12 w-full items-center justify-between rounded-xl border px-3.5 text-left ${currentValue === option.value ? "border-[#185e56] bg-[#e3f0ea] text-[#185e56]" : "border-[#dde3dc] text-[#3e5563]"}`}><span><strong className="block text-sm font-medium">{option.label}</strong>{option.note && <small className="mt-1 block max-w-[260px] text-[10px] leading-4 text-[#8a9aa3]">{option.note}</small>}</span>{currentValue === option.value && <Check className="size-4" />}</button>)}</div></SheetContent></Sheet>
+    <Sheet open={sheet === "transport"} onOpenChange={(open) => !open && setSheet(null)}><SheetContent side="bottom" className="max-h-[86dvh] rounded-t-[28px] bg-soft"><SheetHeader className="px-5 pt-7"><SheetTitle>Choose a travel mode</SheetTitle><SheetDescription>{from} → {to} · planning estimates only</SheetDescription></SheetHeader>{selectedSegment && <div className="space-y-2 px-5 pb-6">{(["walk", "public_transit", "taxi"] as const).map((item) => { const chosen = activeTransport === item; const amount = transportEstimate(item, selectedSegment, legacySavedPlan ? undefined : itinerary?.requestSnapshot?.partySize ?? request.partySize); return <button key={item} type="button" onClick={() => setSelectedTransport((current) => ({ ...current, [selectedSegment.toStopId]: item }))} className={`flex w-full items-center gap-3 rounded-2xl border p-3.5 text-left ${chosen ? "border-[#185e56] bg-[#e3f0ea]" : "border-[#dde3dc]"}`}><span className="grid size-10 place-items-center rounded-xl bg-white text-[#185e56]"><TransportIcon mode={item} className="size-5" /></span><span className="flex-1"><strong className="block text-sm text-[#0d2940]">{transportLabel(item)}</strong><small className="mt-1 block text-[11px] text-[#58707c]">{amount}</small></span>{chosen && <Check className="size-4 text-[#185e56]" />}</button>; })}<Button size="lg" onClick={() => { setHandoffProvider(null); setSheet("handoff"); }} className="mt-3 h-12 w-full rounded-2xl bg-[#185e56] hover:bg-[#124a45]"><Navigation />Continue in maps</Button><p className="text-center text-[10px] leading-4 text-[#8a9aa3]">A map provider owns live routes, fares, and execution; Wayly does not initiate navigation, rides, or payment.</p></div>}</SheetContent></Sheet>
+    <Sheet open={sheet === "handoff"} onOpenChange={(open) => !open && setSheet(null)}><SheetContent side="bottom" className="rounded-t-[28px] bg-soft"><SheetHeader className="px-5 pt-7"><SheetTitle>Continue in maps</SheetTitle><SheetDescription>{from} → {to}</SheetDescription></SheetHeader><div className="px-5 pb-6">{fromPoint && toPoint ? <div className="space-y-2">{handoffLinks.map((link) => <a key={link.provider} href={link.href} target="_blank" rel="noopener noreferrer" onClick={() => setHandoffProvider(link.provider)} className="flex min-h-13 w-full items-center justify-between rounded-2xl border border-[#dde3dc] bg-white px-4 py-2.5 text-left"><span><strong className="block text-sm text-[#0d2940]">{link.provider}</strong><small className="mt-1 block text-[11px] text-[#8a9aa3]">{link.note}</small></span><ExternalLink className="size-4 text-[#8a9aa3]" /></a>)}</div> : <p className="rounded-2xl bg-[#f5f0e6] p-4 text-xs leading-5 text-[#58707c]">This leg is missing map coordinates, so it cannot be opened in a map app. Copy the endpoints and search in your preferred map.</p>}{handoffProvider && <p className="mt-3 rounded-2xl bg-[#edf3ed] px-4 py-3 text-xs leading-5 text-[#4a6b63]">Opened {handoffProvider} in a new tab or app. If nothing opened, allow pop-ups or use the copy option below.</p>}<p className="mt-3 text-[11px] leading-4 text-[#58707c]">The map app owns live routing, times, and fares. Wayly does not start navigation, book rides, or take payment.</p><Button size="lg" variant="outline" onClick={() => void copyHandoff()} className="mt-3 h-11 w-full rounded-2xl border-[#dde3dc] bg-white text-[#185e56]"><Copy />Copy route endpoints</Button>{itinerary && <WholeRouteLink itinerary={itinerary} className="mt-2" />}</div></SheetContent></Sheet>
     <Sheet open={sheet === "feedback"} onOpenChange={(open) => !open && setSheet(null)}><SheetContent side="bottom" className="max-h-[92dvh] rounded-t-[28px] bg-soft"><SheetHeader className="px-5 pt-7"><SheetTitle>Was this itinerary helpful?</SheetTitle><SheetDescription>Feedback is associated with this preview and its data version.</SheetDescription></SheetHeader><div className="space-y-5 px-5 pb-6"><ScoreGroup label="Overall satisfaction" value={feedbackDraft.satisfaction} onChange={(value) => setFeedbackDraft((current) => ({ ...current, satisfaction: value }))} /><ScoreGroup label="How much do you trust this recommendation?" value={feedbackDraft.trust} onChange={(value) => setFeedbackDraft((current) => ({ ...current, trust: value }))} /><div className="border-t border-[#edf3ed] pt-4"><p className="text-xs font-semibold text-[#3e5563]">If something was wrong, what was it?</p><div className="mt-2 flex flex-wrap gap-2">{[{ value: "fit", label: "Not my interests" }, { value: "route", label: "Route does not fit" }, { value: "budget", label: "Budget estimate" }, { value: "walking", label: "Too much walking" }, { value: "data", label: "Place information" }, { value: "other", label: "Other" }].map((item) => <button key={item.value} type="button" onClick={() => setFeedbackDraft((current) => ({ ...current, issueType: current.issueType === item.value ? "" : item.value }))} className={`min-h-8 rounded-full border px-3 text-[11px] ${feedbackDraft.issueType === item.value ? "border-[#185e56] bg-[#e3f0ea] text-[#185e56]" : "border-[#dde3dc] text-[#3e5563]"}`}>{item.label}</button>)}</div></div><label className="block border-t border-[#edf3ed] pt-4"><span className="text-xs font-semibold text-[#3e5563]">Anything else to share?</span><textarea aria-label="Feedback details" value={feedbackDraft.note} maxLength={500} onChange={(event) => setFeedbackDraft((current) => ({ ...current, note: event.target.value }))} placeholder="For example: I would like a shorter walk or more local food options." className="mt-2 h-20 w-full resize-none rounded-xl border border-[#dde3dc] p-3 text-xs leading-5 outline-none placeholder:text-[#a7b3b9] focus:border-[#185e56]" /></label><Button size="lg" disabled={feedbackSubmitting} onClick={submitFeedback} className="h-12 w-full rounded-2xl bg-[#185e56] hover:bg-[#124a45]">{feedbackSubmitting ? <Loader2 className="animate-spin" /> : <Send />}{feedbackSubmitting ? "Submitting…" : "Submit feedback"}</Button><SheetClose render={<button type="button" className="min-h-9 w-full text-xs text-[#8a9aa3]">Skip for now</button>} /></div></SheetContent></Sheet>
     <Sheet open={sheet === "auth"} onOpenChange={(open) => !open && setSheet(null)}><SheetContent side="bottom" className="rounded-t-[28px] bg-soft"><SheetHeader className="px-5 pt-7"><SheetTitle>{authDisabled ? "Accounts are off in this preview" : authReason === "plan" ? "Sign in to create your plan" : "Sign in to save this plan"}</SheetTitle><SheetDescription>{authDisabled ? "Add the Supabase URL and publishable key to .env.local to turn on accounts." : authReason === "plan" ? "Your inputs are kept — we'll build the route right after you sign in." : "We'll keep this route and save it to your profile right after you sign in."}</SheetDescription></SheetHeader><div className="px-5 pb-6">{authDisabled
       ? <SheetClose render={<button type="button" aria-label="Close" className="h-12 w-full rounded-2xl bg-pine text-sm font-bold text-white" />}>Got it</SheetClose>
