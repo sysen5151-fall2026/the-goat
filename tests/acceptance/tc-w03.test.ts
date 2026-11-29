@@ -11,7 +11,7 @@ import { effectiveInterests } from "../../lib/nyc-hashtags.ts";
 import type { PlanRequest } from "../../lib/nyc-types.ts";
 import rawCatalog from "../../data/nyc-poi-v1.json";
 
-const catalog: any[] = Array.isArray(rawCatalog) ? rawCatalog : (rawCatalog as any).places;
+const catalog = rawCatalog;
 const unpublishedIds = new Set(catalog.filter((p) => !p.published).map((p) => p.id));
 
 function req(intentText: string, over: Partial<PlanRequest> = {}): PlanRequest {
@@ -32,7 +32,7 @@ const FIXTURES: PlanRequest[] = [
 ];
 
 // ---------------------------------------------------------------- curated eligible set
-test("curated eligible set: only published records with identity, source URL and reviewed-on date", () => {
+void test("curated eligible set: only published records with identity, source URL and reviewed-on date", () => {
   let checked = 0;
   for (const r of FIXTURES) {
     const result = rankedPlaces(r);
@@ -72,25 +72,25 @@ function feature(i: number, spot: { lat: number; lon: number }, withSource = tru
 
 async function freshAugment() {
   const mod = await import(new URL(`../../lib/nyc-realtime-poi.ts?fresh=${Math.random()}`, import.meta.url).href);
-  return mod.augmentCandidatesWithRealtimeGeoapify as (r: PlanRequest, f: any, c: any[], d: any) => Promise<any>;
+  return mod.augmentCandidatesWithRealtimeGeoapify as typeof import("../../lib/nyc-realtime-poi.ts").augmentCandidatesWithRealtimeGeoapify;
 }
 
 const liveReq = req("Museums on the Upper East Side #museum");
 const NOW = "2026-11-27T06:00:00.000Z";
 
-async function runLive(fetchImpl: any) {
+async function runLive(fetchImpl: () => Promise<unknown>) {
   const augment = await freshAugment();
   const base = rankedPlaces(liveReq);
-  return { base, out: await augment(liveReq, base, publishedPlaces, { fetchImpl, apiKey: "test-key", now: () => NOW }) };
+  return { base, out: await augment(liveReq, base, publishedPlaces, { fetchImpl: fetchImpl as typeof fetch, apiKey: "test-key", now: () => NOW }) };
 }
 const okFetch = (features: unknown[]) => async () => ({ ok: true, status: 200, json: async () => ({ features }) });
 
 for (const n of [0, 3, 8]) {
-  test(`live listings: ${n} valid Geoapify results → at most 3 admitted, labeled live/unreviewed`, async () => {
+  void test(`live listings: ${n} valid Geoapify results → at most 3 admitted, labeled live/unreviewed`, async () => {
     const spots = freeSpots(n);
     assert.equal(spots.length, n);
     const { out } = await runLive(okFetch(spots.map((s, i) => feature(i, s))));
-    const live = out.candidates.filter((p: any) => p.id.startsWith("geo-"));
+    const live = out.candidates.filter((p) => p.id.startsWith("geo-"));
     assert.ok(live.length <= 3, `admitted ${live.length} live records`);
     if (n === 0) assert.equal(live.length, 0);
     if (n >= 3) assert.equal(live.length, 3);
@@ -101,14 +101,14 @@ for (const n of [0, 3, 8]) {
       assert.match(p.sourceUrl, /^https:\/\/www\.openstreetmap\.org\/node\//);
       assert.equal(p.reviewedOn, NOW.slice(0, 10), "retrieval date recorded");
     }
-    for (const p of out.candidates.filter((p: any) => !p.id.startsWith("geo-"))) assert.equal(p.published, true);
+    for (const p of out.candidates.filter((p) => !p.id.startsWith("geo-"))) assert.equal(p.published, true);
   });
 }
 
-test("live listings without a source URL are rejected", async () => {
+void test("live listings without a source URL are rejected", async () => {
   const spots = freeSpots(4);
   const { out } = await runLive(okFetch(spots.map((s, i) => feature(100 + i, s, false))));
-  assert.equal(out.candidates.filter((p: any) => p.id.startsWith("geo-")).length, 0);
+  assert.equal(out.candidates.filter((p) => p.id.startsWith("geo-")).length, 0);
 });
 
 for (const [label, impl] of [
@@ -116,15 +116,15 @@ for (const [label, impl] of [
   ["HTTP 500", async () => ({ ok: false, status: 500, json: async () => ({}) })],
   ["malformed payload", async () => ({ ok: true, status: 200, json: async () => ({ features: "not-an-array" }) })],
 ] as const) {
-  test(`provider ${label} → controlled path keeps the curated shortlist`, async () => {
+  void test(`provider ${label} → controlled path keeps the curated shortlist`, async () => {
     const { base, out } = await runLive(impl);
-    assert.ok(out.candidates.every((p: any) => p.published === true));
-    assert.deepEqual(out.candidates.map((p: any) => p.id), base.candidates.map((p: any) => p.id));
+    assert.ok(out.candidates.every((p) => p.published === true));
+    assert.deepEqual(out.candidates.map((p) => p.id), base.candidates.map((p) => p.id));
   });
 }
 
 // ---------------------------------------------------------------- LLM boundary
-test("LLM boundary: unknown, duplicate and out-of-shortlist selections are rejected", () => {
+void test("LLM boundary: unknown, duplicate and out-of-shortlist selections are rejected", () => {
   const r = FIXTURES[0];
   const cands = rankedPlaces(r);
   const ids = cands.candidates.map((p) => p.id);

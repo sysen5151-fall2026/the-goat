@@ -69,7 +69,7 @@ export function RouteMap({ places, route, className, activeIndex, bottomInset = 
       pitchWithRotate: false,
     });
     map.touchZoomRotate.disableRotation();
-    map.addControl(new maplibregl.AttributionControl({ compact: true, customAttribution: mapAttribution[mapProvider] || undefined }), "bottom-left");
+    map.addControl(new maplibregl.AttributionControl({ compact: false, customAttribution: mapAttribution[mapProvider] || undefined }), "bottom-left");
 
     // If the provider style fails (bad key, quota exceeded), switch to the keyless basemap once.
     map.on("error", (event: MapErrorEvent) => {

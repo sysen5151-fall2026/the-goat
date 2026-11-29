@@ -83,4 +83,16 @@ npm run verify:catalog && npm run eval:build && npm run eval                    
 
 Each patch file is a JSON array of `{ id, openingHours?, hoursSourceUrl?, hoursReviewedOn?, closedWeekdays?, setting?, notes? }`. Entries are validated strictly (known id, `HH:MM` with open < close or close `24:00`, weekday codes, https source, `YYYY-MM-DD` date, setting enum); the hours fields are merged all-or-nothing and need a source and date; `notes` are printed in the report, never written. A weekday with `[]` is closed and is kept in `closedWeekdays`; a missing weekday means unknown.
 
+The retained JSON store now has a release gate: `npm run dev` and `npm run build`
+verify the catalog and `data/nyc-catalog-release.json` before starting. Any data
+change requires source review and matching release metadata. Restart the dev
+server after catalog edits. The planning API reports the bundle's release ID and
+fingerprint in `versions`; live Geoapify listings remain separate.
+
+Run `npm run test:catalog`, `npm run test:risk` and `npm run build` for the release
+checks. With the current lockfile, use `npm ci --legacy-peer-deps` for a clean
+install. See [the storage decision](docs/ADR-001-bundled-json-catalog.md) and
+[its verification record](docs/LAB11_VERIFICATION.md) for the measured trade,
+release/restore procedure and test boundaries.
+
 See [`docs/README.md`](./docs/README.md) for the NYC MVP documentation index.

@@ -567,6 +567,10 @@ export function inspectModelSelection(request: PlanRequest, selectedIds: string[
   const selected = selectedIds.map((id) => candidates.candidates.find((place) => place.id === id));
   if (selected.some((place) => !place)) return { intentParse: candidates.intentParse, selected: null, budgetGuard: null, reason: "The model returned a place outside the candidate set." };
   const places = selected as NycPlace[];
+  // Reject stale/tainted candidate records before route and budget calculation,
+  // which require trusted inputs and would otherwise throw instead of refusing.
+  if (places.some((place) => (!place.published && place.dataOrigin !== "realtime_geoapify") || !hasCompleteEvidence(place)))
+    return { intentParse: candidates.intentParse, selected: null, budgetGuard: null, reason: "The model selected a place without published status or complete source evidence." };
   if (/\b(lunch|brunch|dinner|breakfast)\b/i.test(request.intentText) && candidates.candidates.some(isFoodVenue) && !places.some(isFoodVenue))
     return { intentParse: candidates.intentParse, selected: places, budgetGuard: null, reason: "The requested meal stop is missing from the route." };
   const budgetGuard = inspectSelectionBudget(request, places);

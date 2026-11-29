@@ -21,7 +21,7 @@ import { HashtagInput } from "@/components/hashtag-input";
 import { AskWaylyScreen, type AskMessage } from "@/components/ask-wayly";
 import { SavedPlansSection, useSavedPlanActions, type SavedPlan, type SavedPlanActions } from "@/components/saved-plans";
 import type { AskAction } from "@/lib/nyc-ask";
-import { placeSetting, weatherChipText } from "@/lib/nyc-weather";
+import { weatherChipText } from "@/lib/nyc-weather";
 import { effectiveInterests, parseHashtags } from "@/lib/nyc-hashtags";
 import { resolveTimeWindowPolicy } from "@/lib/nyc-time-window";
 import { formatClock, formatTimeRange, isAgeRestricted, routeTitle, travelSummary, twelveHourText } from "@/lib/nyc-display";
@@ -489,15 +489,9 @@ function PlannerScreen({ request, setRequest, setDurationHours, openCity, openPr
 function ItineraryScreen({ itinerary, previousItinerary, plannedPlaces, mode, intentParse, request, legacySavedPlan, selectedTransport, onBack, onOpenDetail, onOpenTransport, onAdjust, onPreferIndoor, onSave, saved, saving, onFeedback, onClearChange, showToast }: { itinerary: Itinerary; previousItinerary: Itinerary | null; plannedPlaces: NycPlace[]; mode: PlanMode | null; intentParse: IntentParse | null; request: PlanRequest; legacySavedPlan: boolean; selectedTransport: Record<string, TransportMode>; onBack: () => void; onOpenDetail: (index: number) => void; onOpenTransport: (segment: TransportSegment) => void; onAdjust: (action?: AdjustmentAction, targetStopId?: string) => void; onPreferIndoor: () => void; onSave: () => void; saved: boolean; saving: boolean; onFeedback: () => void; onClearChange: () => void; showToast: (value: string) => void }) {
   const [showWeatherDetails, setShowWeatherDetails] = useState(false);
   const previousIds = new Set(previousItinerary?.stops.map((stop) => stop.placeId) ?? []);
-  const unknownHoursIndex = itinerary.stops.findIndex((stop) => stop.hoursStatus === "unknown");
-  const unknownHoursCount = itinerary.stops.filter((stop) => stop.hoursStatus === "unknown").length;
   const unavailableIndex = itinerary.stops.findIndex((stop) => stop.dataOrigin === "curated" && !publishedPlaces.some((place) => place.id === stop.placeId));
   const unavailableCount = itinerary.stops.filter((stop) => stop.dataOrigin === "curated" && !publishedPlaces.some((place) => place.id === stop.placeId)).length;
-  const outdoorIndex = itinerary.stops.findIndex((stop) => placeSetting(stop.place) === "outdoor");
-  const outdoorCount = itinerary.weather?.wet ? itinerary.stops.filter((stop) => placeSetting(stop.place) === "outdoor").length : 0;
-  const openingDelayWarning = itinerary.warnings.find((warning) => warning.startsWith("The day starts at ") && warning.endsWith(" opens."));
   const holiday = legacySavedPlan ? null : nycHolidayFor(request.date);
-  const noticeCount = Number(Boolean(holiday)) + Number(legacySavedPlan) + Number(unavailableCount > 0) + Number(Boolean(openingDelayWarning)) + Number(unknownHoursCount > 0) + Number(outdoorCount > 0) + Number(!legacySavedPlan && !itinerary.weather && request.weatherPreference !== "ignore");
   return <div className="pb-28">
     {/* Live map (Leaflet) sits behind the sheet */}
     <div className="sticky top-0 isolate z-0 h-[320px]">
@@ -506,7 +500,6 @@ function ItineraryScreen({ itinerary, previousItinerary, plannedPlaces, mode, in
         <span className="pointer-events-auto"><FloatingButton label="Back to planner" onClick={onBack}><ChevronLeft className="size-5" /></FloatingButton></span>
         <span className="pointer-events-auto flex gap-2.5"><FloatingButton label={saved ? "Plan saved" : saving ? "Saving plan" : "Save plan"} onClick={onSave}>{saving ? <Loader2 className="size-[18px] animate-spin" /> : saved ? <BookmarkCheck className="size-[18px] text-pine" /> : <Bookmark className="size-[18px]" />}</FloatingButton><FloatingButton label="Share itinerary" onClick={() => legacySavedPlan ? showToast("This older plan has no saved travel date. Create a new plan before sharing the full itinerary.") : unavailableCount > 0 ? showToast("This route includes a stop no longer recommended. Replace it before sharing.") : void shareContent(buildItineraryShareText(itinerary, { date: request.date, partySize: request.partySize }), showToast, "Itinerary copied")}><Share className="size-[18px]" /></FloatingButton></span>
       </div>
-      {noticeCount > 0 && <button type="button" onClick={() => document.getElementById("trip-notices")?.scrollIntoView({ behavior: "smooth", block: "start" })} className="absolute bottom-12 left-4 z-10 rounded-[14px] bg-[#fffaf0] px-3 py-2 text-xs font-bold text-[#8a5a16] shadow-float"><AlertTriangle className="mr-1 inline size-3.5" />{noticeCount} {noticeCount === 1 ? "thing" : "things"} to check</button>}
       <span className="absolute bottom-12 right-4 z-10 inline-flex max-w-[62%] items-center gap-2 rounded-[14px] bg-white px-3 py-2 text-xs font-semibold text-ink shadow-float"><Route className="size-4 shrink-0 text-pine" /><span className="truncate">{travelSummary(itinerary)}</span></span>
     </div>
 
@@ -527,12 +520,6 @@ function ItineraryScreen({ itinerary, previousItinerary, plannedPlaces, mode, in
       {holiday && <div className={`mt-3 rounded-2xl border p-3 text-xs leading-5 ${holiday.severity === "closures" ? "border-rust/30 bg-rust/10 text-rust" : "border-[#f2deb7] bg-[#fffaf0] text-[#8a5a16]"}`}><p className="font-bold"><CalendarDays className="mr-1 inline size-3.5" />{holiday.name} · {formatShortDate(request.date)}</p><p className="mt-0.5">{holiday.note}</p></div>}
       {legacySavedPlan && <div className="mt-3 rounded-2xl border border-[#f2deb7] bg-[#fffaf0] p-3 text-xs leading-5 text-[#8a5a16]">This older saved plan does not include its travel date, party size or budget. You can view its stops and cost estimates, but confirm trip details and create a new plan before sharing or adjusting it.</div>}
       {unavailableCount > 0 && <button type="button" onClick={() => onOpenDetail(unavailableIndex)} className="mt-3 block w-full rounded-2xl border border-rust/30 bg-rust/10 p-3 text-left text-xs font-semibold leading-5 text-rust">{unavailableCount} {unavailableCount === 1 ? "stop is" : "stops are"} no longer recommended in the current catalog. Check its source and replace it before travel →</button>}
-      {!legacySavedPlan && (openingDelayWarning || unknownHoursCount > 0 || outdoorCount > 0 || (!itinerary.weather && request.weatherPreference !== "ignore")) && <div className="mt-3 space-y-2 rounded-2xl border border-[#f2deb7] bg-[#fffaf0] p-3 text-xs leading-5 text-[#8a5a16]">
-        {openingDelayWarning && <button type="button" onClick={() => onOpenDetail(0)} className="block w-full text-left font-semibold">{openingDelayWarning} View first stop →</button>}
-        {unknownHoursCount > 0 && <button type="button" onClick={() => onOpenDetail(unknownHoursIndex)} className="block w-full text-left font-semibold">{unknownHoursCount} {unknownHoursCount === 1 ? "stop has" : "stops have"} unverified hours · check before travel →</button>}
-        {outdoorCount > 0 && <div className="flex items-center justify-between gap-2"><button type="button" onClick={() => onOpenDetail(outdoorIndex)} className="text-left font-semibold">Wet forecast · {outdoorCount} outdoor {outdoorCount === 1 ? "stop" : "stops"} →</button><button type="button" onClick={onPreferIndoor} className="shrink-0 font-bold text-pine">Plan indoors</button></div>}
-        {!itinerary.weather && request.weatherPreference !== "ignore" && <p>Weather forecast was not used for this route. {request.weatherPreference === "prefer_indoor" ? "Your indoor preference still applied." : "Check again closer to your trip."}</p>}
-      </div>}
       </div>
       {intentParse && intentParse.detectedSignals.length > 0 && <p className="mt-2 text-xs leading-5 text-muted-ink">{intentParse.note}</p>}
 

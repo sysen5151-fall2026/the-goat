@@ -4,9 +4,9 @@
   "private": true,
   "engines": { "node": ">=22.13.0" },
   "scripts": {
-    "predev": "node scripts/copy-maplibre-worker.mjs",
+    "predev": "node scripts/verify-nyc-catalog.mjs && node scripts/copy-maplibre-worker.mjs",
     "dev": "node scripts/dev.mjs",
-    "prebuild": "node scripts/copy-maplibre-worker.mjs",
+    "prebuild": "node scripts/verify-nyc-catalog.mjs && node scripts/copy-maplibre-worker.mjs",
     "build": "vinext build",
     "start": "wrangler dev --config dist/server/wrangler.json",
     "lint": "oxlint",
@@ -16,7 +16,9 @@
     "eval:build": "node scripts/build-eval.mjs",
     "eval": "node evals/wayly-nyc-eval.mjs",
     "index:local": "node scripts/ch10-local-index-service.mjs",
-    "postinstall": "node scripts/copy-maplibre-worker.mjs"
+    "postinstall": "node scripts/copy-maplibre-worker.mjs",
+    "test:risk": "vitest run --config vitest.risk.config.ts",
+    "test:catalog": "node --test tests/catalog/catalog-release.test.mjs"
   },
   "dependencies": {
     "@base-ui/react": "1.7.0",
@@ -63,6 +65,7 @@
     "tailwindcss": "4.2.1",
     "typescript": "5.9.3",
     "vite": "8.0.13",
+    "vitest": "^5.1.1",
     "wrangler": "4.92.0"
   },
   "type": "module"
