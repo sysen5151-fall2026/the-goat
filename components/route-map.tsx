@@ -69,7 +69,20 @@ export function RouteMap({ places, route, className, activeIndex, bottomInset = 
       pitchWithRotate: false,
     });
     map.touchZoomRotate.disableRotation();
-    map.addControl(new maplibregl.AttributionControl({ compact: false, customAttribution: mapAttribution[mapProvider] || undefined }), "bottom-left");
+    map.addControl(new maplibregl.AttributionControl({ compact: true, customAttribution: mapAttribution[mapProvider] || undefined }), "bottom-left");
+    // MapLibre re-opens the compact attribution whenever the credits load and only folds it after a drag.
+    // Keep it folded until the traveler taps the (i) button themselves; the credits stay one tap away.
+    const attribution = containerRef.current.querySelector<HTMLElement>(".maplibregl-ctrl-attrib");
+    let attributionOpenedByUser = false;
+    // Capture phase: this must run before MapLibre's own click handler, whose class change the observer sees right away.
+    attribution?.addEventListener("click", () => { attributionOpenedByUser = true; }, true);
+    const foldAttribution = () => {
+      // Check first: classList.remove rewrites the class attribute even when nothing changes, which would re-trigger the observer.
+      if (!attributionOpenedByUser && attribution?.classList.contains("maplibregl-compact-show")) attribution.classList.remove("maplibregl-compact-show");
+    };
+    const attributionObserver = new MutationObserver(foldAttribution);
+    if (attribution) attributionObserver.observe(attribution, { attributes: true, attributeFilter: ["class"] });
+    foldAttribution();
 
     // If the provider style fails (bad key, quota exceeded), switch to the keyless basemap once.
     map.on("error", (event: MapErrorEvent) => {
@@ -108,6 +121,7 @@ export function RouteMap({ places, route, className, activeIndex, bottomInset = 
     }
 
     return () => {
+      attributionObserver.disconnect();
       map.remove();
     };
   }, [places, route, activeIndex, bottomInset, topInset]);

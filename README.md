@@ -53,7 +53,7 @@ Guards: 8 plans per client per 10 minutes in instance memory, 20 Ask Wayly turns
 - The itinerary map uses [MapLibre GL JS](https://maplibre.org/) with a Geoapify vector basemap (`positron`), recolored to the Wayly palette in `components/route-map.tsx`.
 - Basemap provider is configurable in `lib/map-config.ts` via `NEXT_PUBLIC_MAP_PROVIDER` (`geoapify`, `maptiler`, or the keyless `openfreemap`). If the provider key is missing or rejected, the map falls back to OpenFreeMap.
 - `/api/plan` validates each leg with the Geoapify Routing API on the server (walk / drive / approximated transit) to draw street-following lines and replace straight-line times. Results are cached in memory. Network failures keep the planner's estimates; a measured route that breaks the budget, hours, or time window returns a planning conflict.
-- Attribution ("Powered by Geoapify", © OpenStreetMap) is shown in the map's attribution control and must stay visible.
+- Attribution ("Powered by Geoapify", © OpenStreetMap) lives in the map's compact attribution control: it starts folded behind the (i) button and expands on tap. Do not remove the control.
 - MapLibre's web worker is copied to `public/maplibre/` by `scripts/copy-maplibre-worker.mjs` on install, dev, and build.
 
 Open the local URL printed by the dev server.
