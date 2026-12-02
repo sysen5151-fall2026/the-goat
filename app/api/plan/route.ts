@@ -13,9 +13,10 @@ import { effectiveInterests } from "@/lib/nyc-hashtags";
 import { queryLocalIndexIds } from "@/lib/ch10-local-index-client";
 import { nycPlanRequestSchema } from "@/lib/nyc-plan-contract";
 import { planWithResolvedCandidates, rankedPlaces, resolveCandidatesWithRealtimeFallback } from "@/lib/nyc-planner";
-import { NYC_POI_DATA_VERSION } from "@/lib/nyc-places";
-import { validateItineraryRoute } from "@/lib/nyc-routing";
+import { NYC_CATALOG_RELEASE, NYC_POI_DATA_VERSION } from "@/lib/nyc-places";
+import { RouteConstraintError, validateItineraryRoute } from "@/lib/nyc-routing";
 import type { Itinerary, PlanRequest } from "@/lib/nyc-types";
+import { fetchNycForecast, withWeather, type WeatherAwareRequest } from "@/lib/nyc-weather";
 
 /**
  * Planning pipeline (ported from mvp2 app/api/plan):
@@ -32,6 +33,8 @@ function logPlanEvent(event: string, detail: Record<string, string | number | bo
 function versions(modelVersionId: string) {
   return {
     dataVersionId: NYC_POI_DATA_VERSION,
+    catalogReleaseId: NYC_CATALOG_RELEASE.releaseId,
+    catalogSha256: NYC_CATALOG_RELEASE.sha256,
     promptVersionId: WAYLY_PLANNER_PROMPT_VERSION,
     modelVersionId,
     runtimeVersion: WAYLY_PLANNER_RUNTIME_VERSION,
@@ -39,23 +42,27 @@ function versions(modelVersionId: string) {
   };
 }
 
-async function withRouteValidation(itinerary: Itinerary, partySize: number) {
+async function withRouteValidation(itinerary: Itinerary, request: PlanRequest) {
   try {
-    return await validateItineraryRoute(itinerary, partySize);
-  } catch {
+    return await validateItineraryRoute(itinerary, request);
+  } catch (error) {
+    if (error instanceof RouteConstraintError) throw error;
     return { ...itinerary, routeSource: "estimate" as const };
   }
 }
 
-export async function POST(request: Request) {
+async function handlePlan(request: Request, onProgress: (stage: 0 | 1 | 2 | 3) => void = () => {}, isCancelled: () => boolean = () => false) {
+  onProgress(0);
+  const stopIfCancelled = () => { if (isCancelled()) throw new DOMException("Planning cancelled", "AbortError"); };
   const requestId = `req_${crypto.randomUUID()}`;
   const startedAt = performance.now();
   const stageMs: Record<string, number> = {};
   const mark = (stage: string, started: number) => { stageMs[stage] = performance.now() - started; };
-  const finish = (response: NextResponse) => {
+  const finish = (response: NextResponse, routeReady = false) => {
     stageMs.total = performance.now() - startedAt;
     response.headers.set("Server-Timing", Object.entries(stageMs).map(([stage, ms]) => `${stage};dur=${ms.toFixed(2)}`).join(", "));
     if (process.env.CH10_RULE_ONLY === "1") logPlanEvent("chapter10.plan_timing", { requestId, ...stageMs });
+    if (routeReady) onProgress(3);
     return response;
   };
   const authStarted = performance.now();
@@ -89,6 +96,10 @@ export async function POST(request: Request) {
   const body = parsed.data as PlanRequest;
   // #tags typed in the request are the interest filter; saved defaults apply only when none are typed.
   body.interests = effectiveInterests(body.intentText ?? "", body.interests);
+  onProgress(1);
+  // Forecast runs while the rate limit / index checks proceed; any failure is null and never blocks planning.
+  const weatherStarted = performance.now();
+  const weatherPromise = fetchNycForecast(body.date).finally(() => mark("weather", weatherStarted));
   mark("validation", validationStarted);
 
   const rateLimitStarted = performance.now();
@@ -109,11 +120,16 @@ export async function POST(request: Request) {
     }
     mark("indexService", indexStarted);
   }
+  const weather = await weatherPromise;
+  stopIfCancelled();
+  (body as WeatherAwareRequest).weather = weather;
   const candidates = indexedIds ? rankedPlaces(body, indexedIds) : chapter10RuleOnly ? rankedPlaces(body) : await resolveCandidatesWithRealtimeFallback(body);
+  stopIfCancelled();
   mark("catalog", catalogStarted);
   const plannerStarted = performance.now();
   const fallback = planWithResolvedCandidates(body, candidates);
   mark("planner", plannerStarted);
+  onProgress(2);
   const trace = {
     shortlisted: candidates.trace.shortlistedCount,
     liveListings: candidates.candidates.filter((place) => place.dataOrigin === "realtime_geoapify").length,
@@ -125,8 +141,21 @@ export async function POST(request: Request) {
     return finish(NextResponse.json({ requestId, mode: fallback.mode, itinerary: null, insufficiencyReason: fallback.insufficiencyReason, intentParse: fallback.intentParse, constraintStatus: { hardConstraintsSatisfied: false, sourceCoverage: 1 }, trace, versions: versions("not_called") }));
 
   const controlled = async (warning?: string) => {
+    stopIfCancelled();
     const routingStarted = performance.now();
-    const itinerary = chapter10RuleOnly ? fallback.itinerary : await withRouteValidation(fallback.itinerary, body.partySize);
+    let itinerary: Itinerary;
+    try {
+      itinerary = withWeather(chapter10RuleOnly ? fallback.itinerary : await withRouteValidation(fallback.itinerary, body), weather, body);
+    } catch (error) {
+      if (!(error instanceof RouteConstraintError)) throw error;
+      mark("routing", routingStarted);
+      return finish(NextResponse.json({
+        requestId, mode: "insufficient_information", itinerary: null,
+        insufficiencyReason: error.message, intentParse: fallback.intentParse,
+        constraintStatus: { hardConstraintsSatisfied: false, sourceCoverage: 1 }, trace,
+        versions: versions("controlled-fallback"),
+      }));
+    }
     mark("routing", routingStarted);
     return finish(NextResponse.json({
       requestId,
@@ -137,7 +166,7 @@ export async function POST(request: Request) {
       constraintStatus: { hardConstraintsSatisfied: true, sourceCoverage: 1 },
       trace,
       versions: versions("controlled-fallback"),
-    }));
+    }), true);
   };
 
   const config = chapter10RuleOnly ? null : getConfiguredPlannerModel();
@@ -145,8 +174,10 @@ export async function POST(request: Request) {
   if (!config || body.adjustment) return controlled();
   if (candidates.insufficiencyReason) return controlled("Candidate filtering changed, so the rule-based route was returned.");
 
+  stopIfCancelled();
   const modelBudgetStarted = performance.now();
   const dailyBudget = await reserveDailyModelCallBudget();
+  stopIfCancelled();
   mark("modelBudget", modelBudgetStarted);
   if (!dailyBudget.allowed) {
     logPlanEvent("plan.daily_model_call_budget_exhausted", { requestId, limit: dailyBudget.limit });
@@ -156,10 +187,11 @@ export async function POST(request: Request) {
   try {
     const modelStarted = performance.now();
     const execution = await executeConfiguredModelPlanner(body, config, candidates);
+    stopIfCancelled();
     mark("model", modelStarted);
     logPlanEvent("plan.model_route_succeeded", { requestId, candidateCount: execution.candidateIds.length, stopCount: execution.planner.itinerary.stops.length, repairCount: execution.repairCount, aiReasons: execution.aiReasonCount, latencyMs: execution.latencyMs, inputTokens: execution.usage.inputTokens, outputTokens: execution.usage.outputTokens });
     const routingStarted = performance.now();
-    const itinerary = await withRouteValidation(execution.planner.itinerary, body.partySize);
+    const itinerary = withWeather(await withRouteValidation(execution.planner.itinerary, body), weather, body);
     mark("routing", routingStarted);
     return finish(NextResponse.json({
       requestId,
@@ -169,9 +201,32 @@ export async function POST(request: Request) {
       constraintStatus: { hardConstraintsSatisfied: true, sourceCoverage: 1 },
       trace,
       versions: versions(config.modelVersionId),
-    }));
+    }), true);
   } catch (error) {
+    if (isCancelled()) throw error;
     logPlanEvent("plan.model_path_fell_back", { requestId, errorStage: error instanceof ModelPlannerError ? error.evidence.errorStage : "unclassified_model_error", repairCount: error instanceof ModelPlannerError ? error.evidence.repairCount : 0 });
     return controlled("The AI route didn't pass validation or was unavailable, so the rule-based route was returned.");
   }
+}
+
+export function POST(request: Request) {
+  if (!request.headers.get("accept")?.includes("text/event-stream")) return handlePlan(request);
+
+  const encoder = new TextEncoder();
+  let cancelled = false;
+  const stream = new ReadableStream<Uint8Array>({
+    start(controller) {
+      const send = (event: "progress" | "result", data: unknown) => {
+        if (cancelled) return;
+        try { controller.enqueue(encoder.encode(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`)); }
+        catch { cancelled = true; }
+      };
+      void handlePlan(request, (stage) => send("progress", { stage }), () => cancelled || request.signal.aborted)
+        .then(async (response) => send("result", { status: response.status, payload: await response.json() }))
+        .catch(() => send("result", { status: 500, payload: { error: { message: "The planning service is temporarily unavailable." } } }))
+        .finally(() => { if (!cancelled) { try { controller.close(); } catch { /* Client disconnected. */ } } });
+    },
+    cancel() { cancelled = true; },
+  });
+  return new Response(stream, { headers: { "Content-Type": "text/event-stream; charset=utf-8", "Cache-Control": "no-store" } });
 }

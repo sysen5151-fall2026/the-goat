@@ -1,7 +1,10 @@
 import { isIndividuallyAffordable } from "@/lib/nyc-budget";
-import { distanceKm } from "@/lib/nyc-geo";
+import { distanceKm, resolvePlanDurationHours } from "@/lib/nyc-geo";
 import { parseHashtags } from "@/lib/nyc-hashtags";
-import type { InsufficiencyKind, IntentParse, NycPlace, PlaceCategory, PlanRequest, WeekdayCode } from "@/lib/nyc-types";
+import { clockToMinutes, hoursListedForOtherDaysOnly, opensDuringWindow, weekdayOf } from "@/lib/nyc-opening-hours";
+import { resolveTimeWindowPolicy } from "@/lib/nyc-time-window";
+import { weatherScoreAdjustment } from "@/lib/nyc-weather";
+import type { InsufficiencyKind, IntentParse, NycPlace, PlaceCategory, PlanRequest } from "@/lib/nyc-types";
 
 /**
  * Deterministic pre-model shortlist, ported from mvp2 lib/candidate-filtering.ts.
@@ -37,7 +40,10 @@ const CATEGORY_KEYWORDS: Record<PlaceCategory, string[]> = {
   museum: ["museum", "museums", "exhibit", "exhibits", "exhibition", "exhibitions", "indoor", "indoors", "rainy"],
   park: ["park", "parks", "garden", "gardens", "green", "nature", "outdoor", "outdoors", "picnic", "stroll", "hike", "hiking", "trees"],
   waterfront: ["water", "waterfront", "river", "harbor", "beach", "beaches", "ferry", "pier", "boardwalk", "island", "seaside"],
-  food: ["food", "eat", "eating", "lunch", "dinner", "brunch", "breakfast", "pizza", "bagel", "bagels", "deli", "market", "snack", "dessert", "steak", "foodie", "restaurant", "restaurants", "dumplings", "tacos"],
+  food: ["food", "eat", "eating", "lunch", "dinner", "brunch", "breakfast", "pizza", "bagel", "bagels", "deli", "market", "snack", "dessert", "desserts", "bakery", "bakeries", "pastry", "pastries", "gelato", "steak", "foodie", "restaurant", "restaurants", "dumplings", "tacos"],
+  coffee: ["coffee", "cafe", "cafes", "espresso", "latte", "cappuccino", "matcha"],
+  library: ["library", "libraries", "reading", "books"],
+  shopping: ["shopping", "shop", "shops", "bookstore", "bookstores", "bookshop", "bookshops", "market", "markets", "boutique", "record", "records", "vinyl", "stationery", "comics"],
   views: ["view", "views", "skyline", "observatory", "observation", "rooftop", "lookout", "panorama", "sunset", "viewpoint"],
   architecture: ["architecture", "architectural", "building", "buildings", "skyscraper", "skyscrapers", "cathedral", "church", "synagogue", "deco"],
   history: ["history", "historic", "historical", "heritage", "memorial", "colonial", "revolutionary", "immigration", "founding"],
@@ -109,13 +115,15 @@ export type CandidateFilteringResult = {
   insufficiencyKind?: InsufficiencyKind;
 };
 
+const UNLISTED_WEEKDAY_PENALTY = 40;
+
 type ScoredCandidate = { place: NycPlace; score: number; reasons: string[]; specificMatches: string[]; namedMention: boolean; signals: string[] };
 
 function escapeRegex(value: string) {
   return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
-const GENERIC_AREA_WORDS = new Set(["brooklyn", "queens", "bronx", "manhattan", "harlem", "staten island", "new york", "jewish", "battery"]);
+const GENERIC_PLACE_ALIAS_WORDS = new Set(["brooklyn", "queens", "bronx", "manhattan", "harlem", "staten island", "new york", "jewish", "battery", "waterfront"]);
 
 /** Names a person would actually type for this place. */
 function placeAliases(place: NycPlace) {
@@ -123,8 +131,8 @@ function placeAliases(place: NycPlace) {
   const stripped = name
     .replace(/^the /, "")
     .replace(/ (national monument|national museum of immigration|memorial & museum|observation deck|building|terminal|center|museum)$/, "");
-  // "Brooklyn Museum" → "brooklyn" or "Queens Museum" → "queens" would make every borough mention a named place.
-  const strippedAlias = GENERIC_AREA_WORDS.has(stripped) ? name : stripped;
+  // "Brooklyn Museum" → "brooklyn" or "Waterfront Museum" → "waterfront" would turn a broad request into a named place.
+  const strippedAlias = GENERIC_PLACE_ALIAS_WORDS.has(stripped) ? name : stripped;
   return [...new Set([name, strippedAlias, ...(place.aliases ?? []).map((alias) => alias.toLowerCase())])].filter((alias) => alias.length >= 4);
 }
 
@@ -138,20 +146,30 @@ function mentionedPlaces(places: NycPlace[], text: string) {
   return places.filter((place) => placeMentionedInText(place, text));
 }
 
-const WEEKDAY_BY_UTC_INDEX: WeekdayCode[] = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"];
-
-function weekdayFromDate(date: string): WeekdayCode | null {
-  const match = date.match(/^(\d{4})-(\d{2})-(\d{2})$/);
-  if (!match) return null;
-  const parsed = new Date(Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3])));
-  return Number.isNaN(parsed.getTime()) ? null : WEEKDAY_BY_UTC_INDEX[parsed.getUTCDay()];
-}
-
 /** Only verified fixed closing days exclude a place; an empty list never does. */
 export function isClosedOnRequestDate(place: NycPlace, date: string) {
   if (!place.closedWeekdays?.length) return false;
-  const weekday = weekdayFromDate(date);
+  const weekday = weekdayOf(date);
   return weekday ? place.closedWeekdays.includes(weekday) : false;
+}
+
+/** The trip's planned window in plan-day minutes (start time policy + available hours). */
+export function tripWindowMinutes(request: PlanRequest, offsetMinutes = 0) {
+  const start = clockToMinutes(resolveTimeWindowPolicy(request).startTime) + offsetMinutes;
+  return { start, end: start + resolvePlanDurationHours(request) * 60 };
+}
+
+/**
+ * Closed for the whole trip: a verified fixed closing day, or verified weekly
+ * hours with no open interval that overlaps the trip window long enough for a
+ * short visit. Unknown hours never exclude a place.
+ */
+export function isClosedForTripWindow(place: NycPlace, request: PlanRequest) {
+  if (isClosedOnRequestDate(place, request.date)) return true;
+  if (!place.openingHours) return false;
+  const window = tripWindowMinutes(request);
+  const shortVisit = Math.min(place.suggestedMinutes, 30);
+  return opensDuringWindow(place, request.date, window.start, window.end, shortVisit) === false;
 }
 
 export function hasCompleteEvidence(place: NycPlace) {
@@ -159,7 +177,7 @@ export function hasCompleteEvidence(place: NycPlace) {
 }
 
 export function isPublishedPlaceAvailableForRequest(place: NycPlace, request: PlanRequest) {
-  return (place.published || place.dataOrigin === "realtime_geoapify") && hasCompleteEvidence(place) && isIndividuallyAffordable(place, request) && !isClosedOnRequestDate(place, request.date);
+  return (place.published || place.dataOrigin === "realtime_geoapify") && hasCompleteEvidence(place) && isIndividuallyAffordable(place, request) && !isClosedForTripWindow(place, request);
 }
 
 function largestDistanceKm(places: NycPlace[]) {
@@ -171,8 +189,8 @@ function requiredNamedPlaceReason(request: PlanRequest, places: NycPlace[], text
   if (!requiresAll) return undefined;
   const mentioned = mentionedPlaces(places, text);
   if (mentioned.length < 2) return undefined;
-  const closed = mentioned.filter((place) => isClosedOnRequestDate(place, request.date));
-  if (closed.length) return `${closed.map((place) => place.name).join(", ")} ${closed.length > 1 ? "are" : "is"} closed on the selected date. Pick another date and Wayly will plan the full set instead of quietly substituting.`;
+  const closed = mentioned.filter((place) => isClosedForTripWindow(place, request));
+  if (closed.length) return `${closed.map((place) => place.name).join(", ")} ${closed.length > 1 ? "are" : "is"} closed on the selected date or during your planned hours. Pick another date or time and Wayly will plan the full set instead of quietly substituting.`;
   const isShort = request.duration === "half_day" || (request.durationHours !== undefined && request.durationHours <= 6);
   if (isShort && mentioned.length >= 3 && largestDistanceKm(mentioned) > 25) return "The places you named are too far apart for a half day. Keep one or two priorities, or switch to a full day.";
   return undefined;
@@ -258,7 +276,7 @@ export function filterAndRankCandidates(request: PlanRequest, allPlaces: NycPlac
 
   // Hard gates: published, complete evidence, individually affordable for the party.
   const resourceEligible = allPlaces.filter((place) => place.published && hasCompleteEvidence(place) && isIndividuallyAffordable(place, request));
-  const eligible = resourceEligible.filter((place) => !isClosedOnRequestDate(place, request.date));
+  const eligible = resourceEligible.filter((place) => !isClosedForTripWindow(place, request));
   const closedTodayExcludedCount = resourceEligible.length - eligible.length;
 
   const text = request.intentText.toLowerCase();
@@ -267,7 +285,7 @@ export function filterAndRankCandidates(request: PlanRequest, allPlaces: NycPlac
   const hashtagFilter = parseHashtags(request.intentText);
   const keepsFood = request.dining !== "no_preference";
   const tagEligible = hashtagFilter.length
-    ? eligible.filter((place) => place.interests.some((tag) => hashtagFilter.includes(tag)) || (keepsFood && place.interests.includes("food")) || placeMentionedInText(place, text))
+    ? eligible.filter((place) => place.interests.some((tag) => hashtagFilter.includes(tag)) || (keepsFood && (place.interests.includes("food") || (request.dining === "coffee" && place.interests.includes("coffee")))) || placeMentionedInText(place, text))
     : eligible;
   const unavailablePlaceReason = requestedUnavailablePlaceReason(text, allPlaces);
   const ungroundedReason = ungroundedRequirementReason(text);
@@ -333,6 +351,21 @@ export function filterAndRankCandidates(request: PlanRequest, allPlaces: NycPlac
         score += 20;
         reasons.push("Local food preference");
       }
+      if (request.dining === "coffee" && place.interests.includes("coffee")) {
+        score += 40;
+        reasons.push("Coffee preference");
+      }
+      // Verified hours that skip this weekday usually mean a closed day the source doesn't name: keep it (unknown), but rank it lower.
+      if (score > 0 && hoursListedForOtherDaysOnly(place, request.date)) {
+        score -= UNLISTED_WEEKDAY_PENALTY;
+        reasons.push("Source lists no hours for this weekday");
+      }
+      // Weather hook (lib/nyc-weather.ts): only re-ranks places that already matched; never drops one.
+      const weatherAdjustment = score > 0 ? weatherScoreAdjustment(place, request) : { delta: 0 };
+      if (weatherAdjustment.delta) {
+        score = Math.max(1, score + weatherAdjustment.delta);
+        if (weatherAdjustment.reason) reasons.push(weatherAdjustment.reason);
+      }
       const signals = [...areaHits.map((area) => `term:${area}`), ...termHits.map((term) => `term:${term}`), ...textCategories.map((category) => `cat:${category}`), ...specificMatches.map((label) => `theme:${label}`)];
       return { place, score, reasons, specificMatches, namedMention, signals };
     })
@@ -357,13 +390,13 @@ export function filterAndRankCandidates(request: PlanRequest, allPlaces: NycPlac
         rankingReasons: [],
         exclusionSummary: [
           `Hard eligibility excluded ${initialCount - resourceEligible.length} places`,
-          ...(closedTodayExcludedCount ? [`Fixed closing day excluded ${closedTodayExcludedCount} places`] : []),
+          ...(closedTodayExcludedCount ? [`Closing day or verified hours excluded ${closedTodayExcludedCount} places`] : []),
           "No remaining place matched your interests or named places.",
         ],
         spatialStrategy: "No candidates available.",
       },
       insufficiencyReason: explicitBlockReason ?? (allClosedToday
-        ? "Every place that fits your budget and interests is closed on the selected date. Try another date or relax one constraint."
+        ? "Every place that fits your budget and interests is closed on the selected date or during your planned hours. Try another date or time, or relax one constraint."
         : "No published place fits the party budget and your interests together. Raise the total budget or relax one constraint."),
       insufficiencyKind: explicitBlockReason ? "evidence_hard_block" : resourceEligible.length === 0 ? "affordability" : "quantity",
     };
@@ -407,6 +440,26 @@ export function filterAndRankCandidates(request: PlanRequest, allPlaces: NycPlac
     ...coverageUnique.filter((item) => !item.namedMention),
     ...rankedSpatialPool.filter((item) => !item.namedMention && !coverageUnique.some((covered) => covered.place.id === item.place.id)),
   ].slice(0, MAX_CANDIDATE_COUNT);
+  // A leisurely meal needs a real venue with enough visit time. Keep one such
+  // option in the bounded shortlist instead of letting landmarks fill every slot.
+  if (/\b(lunch|brunch|dinner|breakfast)\b/.test(text) && /\b(relaxed|leisurely|slow)\b/.test(text)) {
+    const nearbyMeals = namedAnchors.map((anchor) => scored
+      .filter((item) => item.place.interests[0] === "food" && item.place.suggestedMinutes >= 45
+        && distanceKm(anchor.place, item.place) <= (resolvePlanDurationHours(request) <= 6 ? 2.5 : 5))
+      .sort((a, b) => Number(!a.place.openingHours) - Number(!b.place.openingHours)
+        || distanceKm(anchor.place, a.place) - distanceKm(anchor.place, b.place))[0])
+      .filter((item): item is ScoredCandidate & { centralityKm: number } => Boolean(item));
+    const meals = nearbyMeals.length ? nearbyMeals : [rankedSpatialPool.find((item) => item.place.interests[0] === "food" && item.place.suggestedMinutes >= 45)];
+    for (const meal of meals) {
+      if (!meal || shortlisted.some((item) => item.place.id === meal.place.id)) continue;
+      for (let index = shortlisted.length - 1; index >= 0; index -= 1) {
+        if (shortlisted[index].namedMention || coverageUnique.some((covered) => covered.place.id === shortlisted[index].place.id)
+          || meals.some((option) => option?.place.id === shortlisted[index].place.id)) continue;
+        shortlisted[index] = meal;
+        break;
+      }
+    }
+  }
   const candidates = shortlisted.map((item) => item.place);
 
   return {
@@ -423,7 +476,7 @@ export function filterAndRankCandidates(request: PlanRequest, allPlaces: NycPlac
       rankingReasons: shortlisted.map((item) => ({ placeId: item.place.id, score: item.score, reasons: item.reasons, signals: item.signals })),
       exclusionSummary: [
         `Hard eligibility excluded ${initialCount - resourceEligible.length} places`,
-        ...(closedTodayExcludedCount ? [`Fixed closing day excluded ${closedTodayExcludedCount} places`] : []),
+        ...(closedTodayExcludedCount ? [`Closing day or verified hours excluded ${closedTodayExcludedCount} places`] : []),
         ...(hashtagFilter.length ? [`#tag filter (${hashtagFilter.map((tag) => `#${tag}`).join(" ")}) excluded ${eligible.length - tagEligible.length} places`] : []),
         `Relevance stage excluded ${Math.max(0, eligible.length - semanticPool.length)} places`,
         `Spatial coherence excluded ${Math.max(0, semanticPool.length - spatialPool.length)} places`,

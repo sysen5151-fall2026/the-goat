@@ -11,6 +11,7 @@ const placeIdList = z.array(z.string().min(1).max(80)).max(10);
 export const nycPlanRequestSchema = z.object({
   cityCode: z.literal("nyc"),
   date: dateSchema,
+  startTime: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, "Use HH:MM for the start time.").optional(),
   duration: z.enum(["half_day", "full_day"]),
   durationHours: z.number().int().min(1).max(24).optional(),
   partySize: z.number().int().min(1).max(8),
@@ -21,6 +22,7 @@ export const nycPlanRequestSchema = z.object({
   walkingPreference: z.enum(["easy", "balanced", "active"]),
   dining: z.enum(["no_preference", "vegetarian", "coffee", "local"]),
   accessibility: z.boolean(),
+  weatherPreference: z.enum(["auto", "prefer_indoor", "ignore"]).optional(),
   adjustment: z.object({
     itineraryId: z.string().min(1),
     action: z.enum(["replace", "shorten", "budget"]).optional(),

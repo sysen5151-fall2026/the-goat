@@ -11,11 +11,38 @@ export type AuthSurface = "consumer" | "ops";
 
 const clients: Partial<Record<AuthSurface, SupabaseClient | null>> = {};
 
+const devRunId = process.env.NODE_ENV === "development" ? process.env.NEXT_PUBLIC_WAYLY_DEV_RUN_ID : undefined;
+
+function clearPreviousDevSessions(runId: string) {
+  if (typeof window === "undefined") return;
+  try {
+    const storage = window.localStorage;
+    const markerKey = "wayly-nyc-dev-run";
+    const previousRunId = storage.getItem(markerKey);
+    if (previousRunId === runId) return;
+    // A tab holding an older bundle must not erase a newer dev run's session.
+    if (previousRunId && Number(previousRunId.split("-")[0]) > Number(runId.split("-")[0])) return;
+    for (const surface of ["consumer", "ops"] as const) {
+      const prefix = `wayly-nyc-${surface}-auth`;
+      const currentKey = `${prefix}-${runId}`;
+      for (let index = storage.length - 1; index >= 0; index--) {
+        const key = storage.key(index);
+        if (key && (key === prefix || key.startsWith(`${prefix}-`)) && key !== currentKey && !key.startsWith(`${currentKey}-`)) storage.removeItem(key);
+      }
+    }
+    storage.setItem(markerKey, runId);
+  } catch {
+    // Browser storage may be unavailable; Supabase handles that case itself.
+  }
+}
+
 export function getSupabaseBrowserClient(surface: AuthSurface = "consumer"): SupabaseClient | null {
+  if (devRunId) clearPreviousDevSessions(devRunId);
   if (surface in clients) return clients[surface] ?? null;
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
   const publicKey = process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
-  const client = url && publicKey ? createClient(url, publicKey, { auth: { storageKey: `wayly-nyc-${surface}-auth` } }) : null;
+  const storageKey = `wayly-nyc-${surface}-auth${devRunId ? `-${devRunId}` : ""}`;
+  const client = url && publicKey ? createClient(url, publicKey, { auth: { storageKey } }) : null;
   clients[surface] = client;
   return client;
 }

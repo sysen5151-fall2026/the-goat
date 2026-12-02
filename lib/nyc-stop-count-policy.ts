@@ -46,8 +46,10 @@ export function deriveStopCountPolicy(request: PlanRequest, candidateCount?: num
   const slowPace = /\b(relaxed|slow|slowly|take it easy|not too (?:much|many|rushed|busy)|keep it simple|less walking|bad knees?|knees? hurt|leisurely|don'?t want to walk (?:too )?much|easy day)\b/.test(text);
   if (slowPace) {
     minStops = hours >= 8 ? 2 : 1;
-    maxStops = Math.max(1, maxStops - 1);
-    signals.push("Slow-pace wording lowers the stop limit");
+    // A relaxed museum-and-lunch request still needs room for a meal stop.
+    const mealRequested = /\b(lunch|brunch|dinner|breakfast)\b/.test(text);
+    if (!mealRequested || hours < 3) maxStops = Math.max(1, maxStops - 1);
+    signals.push(mealRequested && hours >= 3 ? "Slow pace keeps room for the requested meal" : "Slow-pace wording lowers the stop limit");
   }
   if (request.walkingPreference === "easy") {
     minStops = 1;

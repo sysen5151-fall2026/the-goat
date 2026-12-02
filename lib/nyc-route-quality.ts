@@ -1,4 +1,5 @@
 import { distanceKm, resolvePlanDurationHours } from "@/lib/nyc-geo";
+import { fitVisit, MAX_FIRST_STOP_DELAY_MINUTES, MAX_OPENING_WAIT_MINUTES, type HoursStatus } from "@/lib/nyc-opening-hours";
 import { resolveTimeWindowPolicy } from "@/lib/nyc-time-window";
 import type { NycPlace, PlaceCategory, PlanRequest, TransportSegment } from "@/lib/nyc-types";
 
@@ -73,6 +74,36 @@ export function routeKm(route: NycPlace[]) {
   return route.slice(1).reduce((total, place, index) => total + distanceKm(route[index], place), 0);
 }
 
+/** Keep unspecified stops close together; a long leg may bridge two user-chosen areas. */
+export function routeProximityIssue(route: NycPlace[], request: PlanRequest, namedIds: ReadonlySet<string>) {
+  const limitKm = resolvePlanDurationHours(request) <= 6 ? 2.5 : 5;
+  const anchors = route.filter((place) => namedIds.has(place.id));
+  const nearestAnchor = (place: NycPlace) => anchors.reduce<{ place: NycPlace; km: number } | null>((nearest, anchor) => {
+    const km = distanceKm(anchor, place);
+    return !nearest || km < nearest.km ? { place: anchor, km } : nearest;
+  }, null);
+  const clusters = route.map((place) => {
+    if (namedIds.has(place.id)) return place.id;
+    const nearest = nearestAnchor(place);
+    return nearest && nearest.km <= limitKm ? nearest.place.id : null;
+  });
+  if (anchors.length >= 2) {
+    for (let index = 0; index < route.length; index += 1) {
+      if (clusters[index]) continue;
+      const nearest = nearestAnchor(route[index]);
+      if (nearest) return { from: nearest.place, to: route[index], km: nearest.km, limitKm };
+    }
+  }
+  for (let index = 1; index < route.length; index += 1) {
+    const from = route[index - 1];
+    const to = route[index];
+    const km = distanceKm(from, to);
+    if (km > limitKm && !(clusters[index - 1] && clusters[index] && clusters[index - 1] !== clusters[index]))
+      return { from, to, km, limitKm };
+  }
+  return null;
+}
+
 /** Hours between the first food stop's arrival and 12:30, using a rough 20-minute leg. */
 function lunchOffsetHours(route: NycPlace[], request: PlanRequest) {
   let clock = startMinutes(request);
@@ -110,42 +141,116 @@ export function orderRoute(places: NycPlace[], request: PlanRequest) {
   return best;
 }
 
-export type VisitSchedule = { times: string[]; visits: number[]; travelMinutes: number; trimmed: boolean; fits: boolean };
+export type VisitSchedule = {
+  times: string[];
+  visits: number[];
+  travelMinutes: number;
+  trimmed: boolean;
+  fits: boolean;
+  /** Per stop: verified-hours check of its scheduled visit. */
+  hoursStatus: HoursStatus[];
+  /** Indexes of stops whose visit falls outside verified hours (such a route must not be planned). */
+  hoursConflicts: number[];
+  /** Minutes spent waiting for places to open (each wait ≤ MAX_OPENING_WAIT_MINUTES). */
+  waitMinutes: number;
+};
+
+function minimumVisit(minutes: number) {
+  return Math.min(minutes, Math.max(MIN_VISIT_MINUTES, Math.round(minutes * MIN_VISIT_SHARE)));
+}
+
+/** Visit lengths for a time budget: ideal when they fit, otherwise shortened proportionally (never below the minimum). */
+function allocateVisits(ideal: number[], budgetMinutes: number) {
+  const idealTotal = ideal.reduce((total, minutes) => total + minutes, 0);
+  if (idealTotal <= budgetMinutes) return { visits: ideal, trimmed: false, fits: true };
+  const minimum = ideal.map(minimumVisit);
+  const minimumTotal = minimum.reduce((total, minutes) => total + minutes, 0);
+  if (minimumTotal > budgetMinutes) return { visits: minimum, trimmed: true, fits: false };
+  const share = idealTotal === minimumTotal ? 0 : (budgetMinutes - minimumTotal) / (idealTotal - minimumTotal);
+  return { visits: ideal.map((minutes, index) => Math.max(minimum[index], Math.floor((minimum[index] + (minutes - minimum[index]) * share) / 5) * 5)), trimmed: true, fits: true };
+}
 
 /**
  * Sequential schedule: each stop starts when the previous visit plus the leg
  * ends. If the suggested visits don't fit the available hours, every visit is
  * shortened proportionally (never below 60% or 30 min); `fits` is false when
- * even the shortened day overruns.
+ * even the shortened day overruns. Verified opening hours are respected: a stop
+ * may wait up to 30 minutes for opening time (the first stop: the day may start
+ * up to 60 minutes later), or be shortened to end at closing
+ * time; a visit that still falls outside verified hours is listed in
+ * `hoursConflicts`. Stops without verified hours are scheduled as "unknown".
  */
 export function planVisitSchedule(request: PlanRequest, route: NycPlace[], segments: TransportSegment[], offsetMinutes = 0): VisitSchedule {
   const available = resolvePlanDurationHours(request) * 60;
   const legs = segments.map(averageMinutes);
   const travelMinutes = legs.reduce((total, minutes) => total + minutes, 0);
   const ideal = route.map((place) => place.suggestedMinutes);
-  const idealTotal = ideal.reduce((total, minutes) => total + minutes, 0);
-  let visits = ideal;
-  let trimmed = false;
-  let fits = true;
-  if (travelMinutes + idealTotal > available) {
-    const minimum = ideal.map((minutes) => Math.min(minutes, Math.max(MIN_VISIT_MINUTES, Math.round(minutes * MIN_VISIT_SHARE))));
-    const minimumTotal = minimum.reduce((total, minutes) => total + minutes, 0);
-    trimmed = true;
-    if (travelMinutes + minimumTotal > available) {
-      visits = minimum;
-      fits = false;
-    } else {
-      const share = idealTotal === minimumTotal ? 0 : (available - travelMinutes - minimumTotal) / (idealTotal - minimumTotal);
-      visits = ideal.map((minutes, index) => Math.max(minimum[index], Math.floor((minimum[index] + (minutes - minimum[index]) * share) / 5) * 5));
-    }
+  const dayStart = startMinutes(request, offsetMinutes);
+  let waitBudget = 0;
+  let result: VisitSchedule | null = null;
+  // Waiting for an opening eats into visit time: re-allocate once or twice with the waits reserved.
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    const allocation = allocateVisits(ideal, available - travelMinutes - waitBudget);
+    const visits = [...allocation.visits];
+    const hoursStatus: HoursStatus[] = [];
+    const hoursConflicts: number[] = [];
+    let trimmed = allocation.trimmed;
+    let waitMinutes = 0;
+    let clock = dayStart;
+    const times = route.map((place, index) => {
+      const fit = fitVisit(place, request.date, clock, visits[index], { minMinutes: minimumVisit(place.suggestedMinutes), maxWaitMinutes: index === 0 ? MAX_FIRST_STOP_DELAY_MINUTES : MAX_OPENING_WAIT_MINUTES });
+      hoursStatus.push(fit.status);
+      if (fit.status === "outside") hoursConflicts.push(index);
+      if (fit.shortened) trimmed = true;
+      visits[index] = fit.minutes;
+      waitMinutes += fit.waitMinutes;
+      const label = clockLabel(fit.startMinutes);
+      clock = fit.startMinutes + visits[index] + (legs[index] ?? 0);
+      return label;
+    });
+    const used = travelMinutes + waitMinutes + visits.reduce((total, minutes) => total + minutes, 0);
+    result = { times, visits, travelMinutes, trimmed, fits: allocation.fits && used <= available, hoursStatus, hoursConflicts, waitMinutes };
+    if (result.fits || waitMinutes <= waitBudget) break;
+    waitBudget = waitMinutes;
   }
-  let clock = startMinutes(request, offsetMinutes);
-  const times = route.map((_, index) => {
-    const label = clockLabel(clock);
-    clock += visits[index] + (legs[index] ?? 0);
-    return label;
-  });
-  return { times, visits, travelMinutes, trimmed, fits };
+  return result as VisitSchedule;
+}
+
+const MAX_HOURS_PERMUTATION_STOPS = 6;
+
+function permutations<T>(items: T[]): T[][] {
+  if (items.length <= 1) return [items];
+  return items.flatMap((item, index) => permutations([...items.slice(0, index), ...items.slice(index + 1)]).map((rest) => [item, ...rest]));
+}
+
+/**
+ * Order a set of stops so every visit fits verified opening hours: the usual
+ * geographic order first, then (≤ 6 stops) every other order, keeping the
+ * shortest feasible one. Null when no order fits the hours, the day and the budget.
+ */
+export function orderRouteForHours(
+  places: NycPlace[],
+  request: PlanRequest,
+  evaluator: Pick<RouteEvaluator, "segmentsFor" | "withinBudget">,
+  offsetMinutes = 0,
+): { route: NycPlace[]; schedule: VisitSchedule } | null {
+  const accept = (route: NycPlace[]) => {
+    if (!evaluator.withinBudget(route)) return null;
+    const schedule = planVisitSchedule(request, route, evaluator.segmentsFor(route), offsetMinutes);
+    return schedule.fits && !schedule.hoursConflicts.length ? schedule : null;
+  };
+  const preferred = orderRoute(places, request);
+  const preferredSchedule = accept(preferred);
+  if (preferredSchedule) return { route: preferred, schedule: preferredSchedule };
+  if (places.length > MAX_HOURS_PERMUTATION_STOPS) return null;
+  let best: { route: NycPlace[]; schedule: VisitSchedule; cost: number } | null = null;
+  for (const route of permutations(places)) {
+    const cost = routeKm(route) + LUNCH_OFFSET_KM_PER_HOUR * lunchOffsetHours(route, request);
+    if (best && cost >= best.cost) continue;
+    const schedule = accept(route);
+    if (schedule) best = { route, schedule, cost };
+  }
+  return best && { route: best.route, schedule: best.schedule };
 }
 
 export type RouteEvaluator = {
@@ -195,7 +300,8 @@ function subsets<T>(items: T[], size: number): T[][] {
  * Exhaustive search over the ≤8 shortlist (≤ a few hundred subsets): every
  * route of an allowed size that keeps all named places, respects the food cap,
  * avoids two stops at the same venue, fits the budget and (with trimming) the
- * hours, is ordered and scored; the best one wins.
+ * hours, keeps every visit inside verified opening hours, is ordered and
+ * scored; the best one wins.
  */
 export function chooseBestRoute(
   candidates: NycPlace[],
@@ -208,6 +314,8 @@ export function chooseBestRoute(
   const optional = candidates.filter((place) => !requiredIds.has(place.id));
   const foodLimit = foodVenueLimit(request);
   let best: { route: NycPlace[]; schedule: VisitSchedule; quality: number } | null = null;
+  let bestWithMeal: { route: NycPlace[]; schedule: VisitSchedule; quality: number } | null = null;
+  let bestWithLeisurelyMeal: { route: NycPlace[]; schedule: VisitSchedule; quality: number } | null = null;
   for (let size = Math.max(policy.minStops, required.length); size <= policy.maxStops; size += 1) {
     const fillCount = size - required.length;
     if (fillCount < 0 || fillCount > optional.length) continue;
@@ -215,13 +323,28 @@ export function chooseBestRoute(
       const places = [...required, ...fill];
       if (places.filter(isFoodVenue).length > Math.max(foodLimit, required.filter(isFoodVenue).length)) continue;
       if (places.some((place, index) => places.slice(index + 1).some((other) => distanceKm(place, other) < SAME_VENUE_KM))) continue;
-      const route = orderRoute(places, request);
+      let route = orderRoute(places, request);
+      if (routeProximityIssue(route, request, requiredIds)) continue;
       if (!evaluator.withinBudget(route)) continue;
-      const schedule = planVisitSchedule(request, route, evaluator.segmentsFor(route));
-      if (!schedule.fits) continue;
+      let schedule = planVisitSchedule(request, route, evaluator.segmentsFor(route));
+      if (!schedule.fits && !schedule.waitMinutes) continue;
+      // Verified hours: try another order of the same stops; otherwise this subset is skipped (another subset swaps the stop out).
+      if (!schedule.fits || schedule.hoursConflicts.length) {
+        const reordered = orderRouteForHours(places, request, evaluator);
+        if (!reordered) continue;
+        route = reordered.route;
+        schedule = reordered.schedule;
+        if (routeProximityIssue(route, request, requiredIds)) continue;
+      }
       const quality = routeQuality(route, schedule, request, policy.maxStops, evaluator);
       if (!best || quality > best.quality) best = { route, schedule, quality };
+      if (route.some(isFoodVenue) && (!bestWithMeal || quality > bestWithMeal.quality)) bestWithMeal = { route, schedule, quality };
+      if (route.some((place, index) => isFoodVenue(place) && schedule.visits[index] >= 45) && (!bestWithLeisurelyMeal || quality > bestWithLeisurelyMeal.quality)) bestWithLeisurelyMeal = { route, schedule, quality };
     }
   }
-  return best;
+  // An explicit lunch/dinner request needs a real food stop when a feasible
+  // combination exists; secondary food tags on landmarks do not fulfill it.
+  const mealRequested = /\b(lunch|brunch|dinner|breakfast)\b/i.test(request.intentText);
+  const leisurely = mealRequested && /\b(relaxed|leisurely|slow)\b/i.test(request.intentText);
+  return leisurely && bestWithLeisurelyMeal ? bestWithLeisurelyMeal : mealRequested && bestWithMeal ? bestWithMeal : best;
 }

@@ -2,11 +2,12 @@ import { NextResponse } from "next/server";
 import OpenAI from "openai";
 import { z } from "zod";
 import { authErrorBody, isAuthConfigured, isAuthError, requireAuthenticatedUser } from "@/lib/auth";
-import { askHistorySchema, askStopsSchema, buildAskPrompt, replacementOptions, rulesAsk, validateModelAnswer, wantedTags, type AskResult } from "@/lib/nyc-ask";
+import { askHistorySchema, askOptions, askStopsSchema, buildAskPrompt, rulesAsk, validateModelAnswer, type AskResult } from "@/lib/nyc-ask";
 import { reserveDailyModelCallBudget } from "@/lib/nyc-guards";
 import { getConfiguredPlannerModel } from "@/lib/nyc-model-planner";
 import { nycPlanRequestSchema } from "@/lib/nyc-plan-contract";
 import type { PlanRequest } from "@/lib/nyc-types";
+import { fetchNycForecast } from "@/lib/nyc-weather";
 
 const bodySchema = z.object({
   message: z.string().trim().min(1).max(300),
@@ -46,15 +47,16 @@ export async function POST(request: Request) {
   const { message, history, stops } = parsed.data;
   const plan = parsed.data.request as PlanRequest;
 
+  // Trip-day forecast (cached, ≤2.5 s, null on any failure) feeds both the rules and the prompt.
+  const weather = await fetchNycForecast(plan.date);
   // Rules answer first: it is the reply when no model is configured, the daily cap is hit, or the model fails validation.
-  const fallback = rulesAsk(message, plan, stops);
+  const fallback = rulesAsk(message, plan, stops, weather);
   const config = getConfiguredPlannerModel();
   if (!config) return NextResponse.json({ requestId, ...fallback });
   const budget = await reserveDailyModelCallBudget();
   if (!budget.allowed) return NextResponse.json({ requestId, ...fallback });
 
-  const tags = wantedTags(message);
-  const options = Object.fromEntries(stops.map((stop) => [stop.id, replacementOptions(stops, stop.id, plan, tags)]));
+  const options = askOptions(message, stops, plan, weather);
   let answer: AskResult | null = null;
   try {
     const client = new OpenAI({ apiKey: config.apiKey, baseURL: config.baseURL, timeout: 20_000, maxRetries: 0 });
@@ -62,10 +64,10 @@ export async function POST(request: Request) {
       model: config.modelId,
       temperature: 0.2,
       // oxlint-disable-next-line typescript/no-deprecated -- DeepSeek's chat API uses max_tokens.
-      max_tokens: 350,
+      max_tokens: 500,
       response_format: { type: "json_object" },
       messages: [
-        { role: "system", content: buildAskPrompt(plan, stops, options) },
+        { role: "system", content: buildAskPrompt(plan, stops, options, weather) },
         ...history.map((turn) => ({ role: turn.role, content: turn.text })),
         { role: "user", content: message },
       ],
@@ -74,6 +76,6 @@ export async function POST(request: Request) {
   } catch {
     answer = null;
   }
-  console.info(JSON.stringify({ event: answer ? "ask.model_answer" : "ask.rules_fallback", requestId, action: (answer ?? fallback).action.type }));
+  console.info(JSON.stringify({ event: answer ? "ask.model_answer" : "ask.rules_fallback", requestId, action: (answer ?? fallback).action.type, proposals: (answer ?? fallback).actions?.length ?? 0, wet: Boolean(weather?.wet) }));
   return NextResponse.json({ requestId, ...(answer ?? fallback) });
 }

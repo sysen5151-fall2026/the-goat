@@ -11,9 +11,12 @@ import {
 } from "@/lib/nyc-planner";
 import { publishedPlaces } from "@/lib/nyc-places";
 import { STOP_COUNT_POLICY_VERSION, type StopCountPolicy } from "@/lib/nyc-stop-count-policy";
-import { TIME_WINDOW_POLICY_VERSION } from "@/lib/nyc-time-window";
+import { hoursFactForModel, OPENING_HOURS_POLICY_VERSION } from "@/lib/nyc-opening-hours";
+import { resolvePlanDurationHours } from "@/lib/nyc-geo";
+import { resolveTimeWindowPolicy, TIME_WINDOW_POLICY_VERSION } from "@/lib/nyc-time-window";
 import { inspectRouteMetricsToolArguments, type RouteMetricsToolArgumentAudit } from "@/lib/nyc-tool-argument-guard";
 import type { NycPlace, PlanRequest, PlannerResult } from "@/lib/nyc-types";
+import { placeSetting, prefersIndoor, weatherLabel, type WeatherAwareRequest } from "@/lib/nyc-weather";
 
 /**
  * DeepSeek route selection, ported from mvp2 lib/model-planner.ts.
@@ -21,15 +24,15 @@ import type { NycPlace, PlanRequest, PlannerResult } from "@/lib/nyc-types";
  * Contract (single final route): the model receives only the deterministic
  * shortlist (≤ 8 IDs), must call `calculate_route_metrics` exactly once with
  * its one chosen ordered route, then returns strict JSON with the same IDs plus
- * one short reason per stop. Code validates IDs, stop count, budget, sources and
- * walking limits; each stage gets at most one repair, otherwise the API returns
+ * one short reason per stop. Code validates IDs, stop count, budget, sources,
+ * walking limits and verified opening hours; each stage gets at most one repair, otherwise the API returns
  * the controlled (rule-based) route. The model never invents places, prices,
  * hours or transport facts; its reasons are screened for real-time promises.
  */
 
 export const PLANNER_STRUCTURED_SCHEMA_NAME = "wayly_itinerary_selection";
 export const PLANNER_STRUCTURED_SCHEMA_VERSION = "wayly-nyc-itinerary-selection-v1";
-export const WAYLY_PLANNER_PROMPT_VERSION = "wayly-nyc-planner-prompt-v1";
+export const WAYLY_PLANNER_PROMPT_VERSION = "wayly-nyc-planner-prompt-v2";
 export const WAYLY_PLANNER_RUNTIME_VERSION = "wayly-nyc-planner-runtime-v1";
 const WAYLY_ORCHESTRATION_CONTRACT_VERSION = "single-final-route-tool-call-v2";
 const MAX_REASON_LENGTH = 140;
@@ -43,6 +46,7 @@ Rules:
 2. Satisfy hard constraints first: time, total budget, area, must-include and must-avoid requests.
 3. Use only facts given in the input. Never invent opening hours, ticket prices, distances, travel times, ratings, ticket availability or any real-time status.
 4. Balance interest fit, stop order, time, budget, spatial sense and variety; avoid obvious back-tracking.
+4b. Each candidate's "hours" is its verified opening hours on the trip date, or "hours unverified". The day starts at time_window.start_time; order stops so every stop with verified hours is visited while it is open. Code rejects a route that visits a place outside its verified hours.
 5. Candidates with dataOrigin "realtime_geoapify" are unreviewed live map listings; prefer curated places when they fit equally well.
 6. For each chosen stop write one short, specific reason (max ${MAX_REASON_LENGTH} characters) explaining why it suits this user and this route. No prices, hours, dollar amounts or promises.
 7. All place IDs must exactly match the IDs in candidate_pois.
@@ -155,10 +159,12 @@ export type ModelPlannerExecution = {
 
 function modelInputFor(request: PlanRequest, candidates: CandidateResult) {
   const costs = new Map(candidates.budgetFeasibility.candidateCosts.map((cost) => [cost.placeId, cost]));
-  const { adjustment: _adjustment, ...publicRequest } = request;
+  const { adjustment: _adjustment, weather, ...publicRequest } = request as WeatherAwareRequest;
   void _adjustment;
   return JSON.stringify({
     request: publicRequest,
+    // One line on the forecast; candidate "setting" lets the model prefer indoor stops on wet days. Validation is unchanged.
+    weather_forecast: `${weather ? `${weather.date}: ${weatherLabel(weather)}.` : "No forecast available."}${prefersIndoor(request, weather) ? " Prefer indoor or mixed-setting candidates when they fit equally well." : ""}`,
     planning_policy: {
       stop_count_policy: candidates.stopCountPolicy,
       candidate_filtering: {
@@ -176,18 +182,22 @@ function modelInputFor(request: PlanRequest, candidates: CandidateResult) {
         steps: ["Choose one final route from candidate_pois.", "Call calculate_route_metrics exactly once for that route.", "After the validated metrics, output the structured final selection."],
         forbidden: "Do not use multiple calculate_route_metrics calls to compare routes.",
       },
-      versions: { stop_count_policy: STOP_COUNT_POLICY_VERSION, time_window_policy: TIME_WINDOW_POLICY_VERSION },
+      time_window: { start_time: resolveTimeWindowPolicy(request).startTime, available_hours: resolvePlanDurationHours(request) },
+      versions: { stop_count_policy: STOP_COUNT_POLICY_VERSION, time_window_policy: TIME_WINDOW_POLICY_VERSION, opening_hours_policy: OPENING_HOURS_POLICY_VERSION },
     },
     candidate_pois: candidates.candidates.map((place) => ({
       id: place.id,
       name: place.name,
       neighborhood: place.neighborhood,
       interests: place.interests,
+      setting: placeSetting(place),
       planningAllowanceUsd: place.planningAllowanceUsd,
       expectedSpendSemantics: place.expectedSpendSemantics,
       groupSpendUsd: costs.get(place.id)?.groupSpendUsd ?? null,
       remainingBudgetUsd: costs.get(place.id)?.remainingBudgetUsd ?? null,
       dataOrigin: place.dataOrigin ?? "curated",
+      suggestedMinutes: place.suggestedMinutes,
+      hours: hoursFactForModel(place, request.date),
       sourceName: place.sourceName,
       reviewedOn: place.reviewedOn,
       evidence: `${place.accessNote} ${place.priceNote}`,
