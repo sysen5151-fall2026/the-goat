@@ -10,19 +10,110 @@ Desktop.ini
 *.swo
 *~
 
-# Environment and secrets
-.env
-.env.*
-!.env.example
-
 # Dependencies and virtual environments
+/node_modules
+/.pnp
+.pnp.*
+.yarn/*
+!.yarn/patches
+!.yarn/plugins
+!.yarn/releases
+!.yarn/versions
 node_modules/
 .venv/
 venv/
 env/
+# dependencies
+/node_modules
+/.pnp
+.pnp.*
+.yarn/*
+!.yarn/patches
+!.yarn/plugins
+!.yarn/releases
+!.yarn/versions
+
+# testing
+/coverage
+
+# next.js
+/.next/
+/.vinext/
+/out/
+
+# misc
+.DS_Store
+*.pem
+
+# debug
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+.pnpm-debug.log*
+
+# local environment
+.env*
+!.env.example
+
+# deployment and generated files
+.vercel
+next-env.d.ts
+/dist/
+/.wrangler/
+/outputs/
+/work/
+*.tsbuildinfo
+
+# Local migration source retained outside version control.
+/data/*additions*
+/data/*audit*
+/data/*backlog*
+/data/*eval*
+/data/*freeze*
+/data/*manifest*
+/data/*.csv
+/data/*.xlsx
+/data/evaluation/
+/docs/mvp-v1/
+/docs/mvp-v2/
+/lib/baseline-evaluation.ts
+/lib/budget-feasibility.ts
+/lib/candidate-filtering.ts
+/lib/eval-v2-dataset.ts
+/lib/evaluation.ts
+/lib/generated/
+/lib/model-planner.ts
+/lib/places.ts
+/lib/plan-contract.ts
+/lib/plan-duration.ts
+/lib/planner.ts
+/lib/stop-count-policy.ts
+/lib/time-window-policy.ts
+/lib/tool-argument-guard.ts
+/lib/types.ts
+/scripts/*
+!/scripts/dev.mjs
+!/scripts/verify-nyc-catalog.mjs
+!/scripts/copy-maplibre-worker.mjs
+!/scripts/ch10-local-index-service.mjs
+!/scripts/apply-hours-patches.mjs
+!/scripts/nyc-hours-schema.mjs
+!/scripts/build-eval.mjs
+/app/ops/*
+!/app/ops/page.tsx
+!/app/ops/login/
+!/app/ops/login/page.tsx
+!/app/ops/login/layout.tsx
+/app/api/ops/
+/.cursor/
+/.openai/
+/public/figma/
+/public/og.png
+
+# MapLibre worker copied from node_modules at install/dev/build time
+/public/maplibre/
 
 # Build and cache
-dist/
 build/
 .cache/
 __pycache__/
