@@ -13,6 +13,11 @@ const slides = [
 ] as const;
 const featured = publishedPlaces.filter((place) => place.interests.includes("landmark") || place.interests.includes("park")).slice(0, 2);
 
+export function replayOnboarding() {
+  try { window.localStorage.removeItem(KEY); } catch { /* The guide still opens after reload. */ }
+  window.location.reload();
+}
+
 function readSeen(): boolean | null {
   try { return window.localStorage.getItem(KEY) === "done"; } catch { return false; }
 }
