@@ -96,3 +96,7 @@ install. See [the storage decision](docs/ADR-001-bundled-json-catalog.md) and
 release/restore procedure and test boundaries.
 
 See [`docs/README.md`](./docs/README.md) for the NYC MVP documentation index.
+
+## Team
+
+Cornell SYSEN 5151 — Yuzheng Liu, Jingbo He, and Siyuan Chen.
