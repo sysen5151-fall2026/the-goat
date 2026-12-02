@@ -99,4 +99,4 @@ See [`docs/README.md`](./docs/README.md) for the NYC MVP documentation index.
 
 ## Team
 
-Cornell SYSEN 5151 — Yuzheng Liu, Jingbo He, and Siyuan Chen.
+Cornell SYSEN 5151 — Yuzheng Liu, Jingbo He, and Siyuan Chen, Yunkuan Liu, Qinyue Xie.
