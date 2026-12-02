@@ -110,10 +110,20 @@ Schedule and technical risk during development and integration.
 - Status: trace links are recorded here; recurring team review remains operational work.
 - [R.L12.5](https://cloud.innoslate.com/cornell/p/718/database/entity/319110).
 
-## Additional AI risks awaiting team assessment
+## Additional AI risks assessed November 21
 
-The following cover the remaining course categories. Their likelihood, impacts and
-named owners are unassigned until reviewed; they are not added to the confirmed matrix.
+The team supplied the following owners and engineering judgments on November 21.
+They extend the product register in RM.L12 and remain outside the five-risk system
+matrix. All remain Open. L/C/S/T mean likelihood/cost/schedule/technical levels.
+
+| Risk / owner | L/C/S/T | Overall impact / level | Model trace |
+| --- | --- | --- | --- |
+| P6 Schema drift / Jingbo He | 3/2/2/3 | 3 / Moderate | X.5, IO.4, UC.1.5; controlled fallback 216508 |
+| P7 Dependency abandonment / Yuzheng Liu | 2/3/4/4 | 4 / Moderate | Wayly System, X.5; RM.L12 |
+| P8 Unintended data egress / Siyuan Chen | 2/5/5/5 | 5 / Moderate | X.5, Wayly-to-LLM interface 264664; server-side secrets 296902 |
+
+[RM.L12](https://cloud.innoslate.com/cornell/p/718/database/entity/319106)
+records these ratings. A local test pass does not reduce them automatically.
 
 - **Schema drift:** a model/provider change may alter structured output or tool calls.
   Mitigate with contract tests, pinned interface versions and controlled fallback.
@@ -133,8 +143,7 @@ The curated catalog decision in Lab 11 covers stored reviewed POIs. The current
 product also offers request-scoped Geoapify live candidates. They remain unreviewed,
 must have source evidence, must be in that request's shortlist, and are visibly
 labeled. Tests preserve this exception; they do not silently redefine every stop
-as a reviewed catalog entry. The wider team should reconcile this distinction
-with the architecture and product requirements.
+as a reviewed catalog entry. The course model and report use this same scope.
 
 Run `npm run test:risk`. The suite uses the real guard, model executor, planner and
 API handler with mocked SDK responses. Auth, quota persistence, live retrieval,

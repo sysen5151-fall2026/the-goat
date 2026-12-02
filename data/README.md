@@ -1,5 +1,5 @@
 # NYC catalog
 
-`nyc-poi-v1.json` is the published catalog for the current Wayly NYC MVP.
+`nyc-poi-v1.json` is the versioned curated catalog for the current Wayly NYC MVP. It contains 1010 records, of which 1000 are published as of 2026-11-23. The [1000-place source register](./sources/nyc-published-1000-sources-2026-11-23.csv) lists one row per published place and its research links. Temporarily unavailable and duplicate records remain in the JSON with `published: false`; they are not offered for planning or Explore until reviewed again. Geoapify/OpenStreetMap listings may be considered at planning time but are not added to this file.
 
-Each record has 1–4 interest tags from `PLACE_CATEGORIES` in `lib/nyc-types.ts` (the first is its primary type), a stable identifier, source URL, reviewed-on date, coordinates, USD planning allowance, access and price notes, and image and credit URLs. A planning allowance is not a live ticket price or a quote.
+Each record has 1–4 interest tags from `PLACE_CATEGORIES` in `lib/nyc-types.ts` (the first is its primary type), a stable identifier, source URL, reviewed-on date, coordinates, USD planning allowance, and access and price notes. A direct `imageUrl` needs `imageCreditUrl`; when there is no direct image or Wikipedia title, the UI uses a local category illustration. A planning allowance is not a live ticket price or a quote. `npm run verify:catalog` checks local fields, not the live source pages.

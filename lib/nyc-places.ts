@@ -1,7 +1,11 @@
 import rawPlaces from "@/data/nyc-poi-v1.json";
+import catalogRelease from "@/data/nyc-catalog-release.json";
 import type { ExpectedSpendSemantics, NycPlace } from "@/lib/nyc-types";
 
 export const NYC_POI_DATA_VERSION = "nyc-poi-v1" as const;
+// predev/prebuild bind this release to the exact bundled catalog. This is
+// release provenance, not a claim that place facts are current in the world.
+export const NYC_CATALOG_RELEASE = Object.freeze(catalogRelease);
 
 function normalize(record: NycPlace): NycPlace {
   const expectedSpendSemantics: ExpectedSpendSemantics =

@@ -1,9 +1,32 @@
 # NYC Catalog Provenance
 
-`data/nyc-poi-v1.json` is a 200-place seed catalog for the MVP. It was reviewed
-on October 5, 2026. The catalog records a primary public source for each place;
-it is not a real-time feed. Coordinates and USD planning allowances are used to
-exercise the product flow and should be revalidated before a production release.
+`data/nyc-poi-v1.json` is the current 1010-record curated catalog; 1000 records are
+published and ten paused or duplicate records remain unpublished. Each
+record carries its own primary `sourceUrl` and `reviewedOn` value. The
+per-place source and research links for the 1000 published records are in
+`data/sources/nyc-published-1000-sources-2026-11-23.csv`. The recorded dates
+span October 5–7, November 2–3, and November 23, 2026. The November 23
+updates expanded the published catalog by 670 places and corrected named source links,
+paused venues, duplicate records, Paley Center hours, Museum of Ice Cream
+hours, and Ess-a-Bagel's Third Avenue location; it is not a fresh review of
+every existing record. The first 500-place source register remains as a historical
+snapshot; this second 500-place expansion added restaurants, bakeries, cafes,
+bookshops, public libraries, parks, waterfronts, and cultural venues across all
+five boroughs. Other source availability,
+coordinates, access notes, and USD planning allowances should be revalidated
+before a production release.
+
+The 1000-place CSV is the current per-place source register; the JSON stores each place's
+primary source for the app. Geoapify/OpenStreetMap
+listings may join a plan at request time, but they are marked unreviewed and are
+not published into this catalog. The local `verify:catalog` command checks
+required fields and values without opening any source URL.
+
+## Historical source summary
+
+The following 200-entry register comes from an earlier catalog. It is retained
+for provenance history, not as the current published-place list. For all 1000
+published records, use the CSV source register and each JSON record's `sourceUrl`.
 
 | Place | Primary source |
 | --- | --- |

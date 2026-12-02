@@ -4,17 +4,21 @@
   "private": true,
   "engines": { "node": ">=22.13.0" },
   "scripts": {
-    "predev": "node scripts/copy-maplibre-worker.mjs",
-    "dev": "vinext dev",
-    "prebuild": "node scripts/copy-maplibre-worker.mjs",
+    "predev": "node scripts/verify-nyc-catalog.mjs && node scripts/copy-maplibre-worker.mjs",
+    "dev": "node scripts/dev.mjs",
+    "prebuild": "node scripts/verify-nyc-catalog.mjs && node scripts/copy-maplibre-worker.mjs",
     "build": "vinext build",
     "start": "wrangler dev --config dist/server/wrangler.json",
     "lint": "oxlint",
     "format": "oxfmt",
     "verify:catalog": "node scripts/verify-nyc-catalog.mjs",
+    "hours:apply": "node scripts/apply-hours-patches.mjs",
+    "eval:build": "node scripts/build-eval.mjs",
+    "eval": "node evals/wayly-nyc-eval.mjs",
     "index:local": "node scripts/ch10-local-index-service.mjs",
     "postinstall": "node scripts/copy-maplibre-worker.mjs",
-    "test:risk": "vitest run --config vitest.risk.config.ts"
+    "test:risk": "vitest run --config vitest.risk.config.ts",
+    "test:catalog": "node --test tests/catalog/catalog-release.test.mjs"
   },
   "dependencies": {
     "@base-ui/react": "1.7.0",
@@ -54,6 +58,7 @@
     "@types/react-dom": "19.2.7",
     "@vitejs/plugin-react": "6.0.2",
     "@vitejs/plugin-rsc": "0.5.26",
+    "esbuild": "0.27.3",
     "oxfmt": "0.61.0",
     "oxlint": "1.76.0",
     "oxlint-tsgolint": "7.0.2001",

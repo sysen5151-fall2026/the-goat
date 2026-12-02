@@ -2,6 +2,7 @@ import {
   filterAndRankCandidates,
   hasCompleteEvidence,
   isPublishedPlaceAvailableForRequest,
+  placeMentionedInText,
   type CandidateFilteringResult,
 } from "@/lib/nyc-candidate-filtering";
 import { BUDGET_FEASIBILITY_VERSION, groupSpendForPlace, selectedSpendAudit } from "@/lib/nyc-budget";
@@ -9,7 +10,8 @@ import { distanceKm, resolvePlanDurationHours } from "@/lib/nyc-geo";
 import { NYC_POI_DATA_VERSION, placeById, publishedPlaces } from "@/lib/nyc-places";
 import { augmentCandidatesWithRealtimeGeoapify, type RealtimeFallbackDeps } from "@/lib/nyc-realtime-poi";
 import { deriveStopCountPolicy, type StopCountPolicy } from "@/lib/nyc-stop-count-policy";
-import { chooseBestRoute, needsFerry, orderRoute, planVisitSchedule, WALK_LIMIT_KM } from "@/lib/nyc-route-quality";
+import { clockToMinutes, describeHours, intervalsFor, weekdayLabel, weekdayOf } from "@/lib/nyc-opening-hours";
+import { chooseBestRoute, isFoodVenue, needsFerry, orderRoute, orderRouteForHours, planVisitSchedule, routeProximityIssue, WALK_LIMIT_KM, type VisitSchedule } from "@/lib/nyc-route-quality";
 import { resolveTimeWindowPolicy } from "@/lib/nyc-time-window";
 import type { IntentParse, Itinerary, ItineraryStop, NycPlace, PlanRequest, PlannerResult, TransportSegment } from "@/lib/nyc-types";
 
@@ -89,12 +91,15 @@ export function rankedPlaces(request: PlanRequest, scoredPlaceIds?: ReadonlySet<
 }
 
 /**
- * Realtime-aware entry point for the live API and the model path: adds up to
- * three Geoapify live listings unless the curated result is a deliberate refusal.
+ * Realtime-aware entry point for the live API and the model path: tries up to
+ * three Geoapify listings only when curated candidates are too few.
  */
 export async function resolveCandidatesWithRealtimeFallback(request: PlanRequest, deps?: RealtimeFallbackDeps): Promise<CandidateResult> {
   const base = rankedPlaces(request);
   if (base.insufficiencyKind && base.insufficiencyKind !== "quantity") return base;
+  // The base policy caps its stop count to available candidates. Compare with
+  // the uncapped request policy, otherwise even one curated result looks enough.
+  if (!base.insufficiencyReason && base.candidates.length >= deriveStopCountPolicy(request).minStops) return base;
   // Live listings are optional: any unexpected data from Geoapify falls back to the curated shortlist instead of failing the plan.
   let augmented: Awaited<ReturnType<typeof augmentCandidatesWithRealtimeGeoapify>>;
   try {
@@ -233,7 +238,59 @@ function selectStops(candidates: NycPlace[], request: PlanRequest, stopCountPoli
     signalsById: new Map(rankingReasons.map((item) => [item.placeId, item.signals ?? []])),
   });
   if (best) return best.route;
-  return greedySelectStops(candidates, request, stopCountPolicy, intentParse, budgetFeasibility);
+  const greedy = greedySelectStops(candidates, request, stopCountPolicy, intentParse, budgetFeasibility);
+  return repairRouteForHours(request, greedy, candidates, stopCountPolicy, requiredIds) ?? greedy;
+}
+
+function segmentsForRoute(request: PlanRequest) {
+  return (route: NycPlace[]) => route.slice(1).map((place, index) => transportForLeg(route[index], place, request, `stop_${index + 1}`, `stop_${index + 2}`));
+}
+
+/**
+ * Makes a route respect verified opening hours, in this order: reorder the same
+ * stops; swap a stop that doesn't fit for the next best shortlisted candidate;
+ * drop it while the stop-count policy allows. Locked (named / pinned / added)
+ * places are never swapped or dropped. Null when nothing works.
+ */
+function repairRouteForHours(request: PlanRequest, route: NycPlace[], pool: NycPlace[], policy: Pick<StopCountPolicy, "minStops" | "maxStops">, lockedIds: ReadonlySet<string>, offsetMinutes = 0, depth = 0): NycPlace[] | null {
+  if (!route.length) return null;
+  const evaluator = { segmentsFor: segmentsForRoute(request), withinBudget: (candidate: NycPlace[]) => inspectSelectionBudget(request, candidate).valid };
+  const reordered = orderRouteForHours(route, request, evaluator, offsetMinutes);
+  if (reordered) return reordered.route;
+  if (depth >= 2) return null;
+  const schedule = scheduleForRoute(request, route, offsetMinutes);
+  const conflicting = schedule.hoursConflicts.map((index) => route[index]).filter((place) => !lockedIds.has(place.id));
+  for (const target of conflicting) {
+    for (const candidate of pool) {
+      if (route.some((place) => place.id === candidate.id)) continue;
+      if (intervalsFor(candidate, request.date)?.length === 0) continue;
+      const repaired = repairRouteForHours(request, route.map((place) => (place.id === target.id ? candidate : place)), pool, policy, lockedIds, offsetMinutes, depth + 1);
+      if (repaired) return repaired;
+    }
+  }
+  if (route.length > policy.minStops)
+    for (const target of conflicting) {
+      const repaired = repairRouteForHours(request, route.filter((place) => place.id !== target.id), pool, policy, lockedIds, offsetMinutes, depth + 1);
+      if (repaired) return repaired;
+    }
+  return null;
+}
+
+/** Human-readable reason for the first stop that falls outside verified hours. */
+function hoursConflictReason(request: PlanRequest, route: NycPlace[], schedule: VisitSchedule) {
+  const index = schedule.hoursConflicts[0];
+  const place = route[index];
+  const intervals = intervalsFor(place, request.date) ?? [];
+  const code = weekdayOf(request.date);
+  const weekday = code ? weekdayLabel(code) : "that day";
+  return intervals.length
+    ? `${place.name} would be visited ${schedule.times[index]}–${clockAfter(schedule.times[index], schedule.visits[index])}, outside its verified hours on ${weekday} (${intervals.map((interval) => `${interval.open}–${interval.close}`).join(", ")}). Choose another order or another place.`
+    : `${place.name} is closed on ${weekday} according to its verified hours. Choose another place.`;
+}
+
+function clockAfter(time: string, minutes: number) {
+  const total = (clockToMinutes(time) + minutes) % 1440;
+  return `${String(Math.floor(total / 60)).padStart(2, "0")}:${String(total % 60).padStart(2, "0")}`;
 }
 
 /** Previous greedy selection, kept as a last resort when no route passes the whole-route search. */
@@ -268,9 +325,19 @@ function validateItinerary(request: PlanRequest, selected: NycPlace[], itinerary
   if (selected.some((place) => (!place.published && place.dataOrigin !== "realtime_geoapify") || !hasCompleteEvidence(place)))
     return { valid: false, reason: "The route contains a place without a complete source." };
   if (itinerary.estimatedTotalSpendUsd.max > request.totalBudgetUsd) return { valid: false, reason: "The estimated total exceeds your trip budget." };
+  const explicitlyChosen = new Set([...(request.adjustment?.pinnedPlaceIds ?? []), ...(request.adjustment?.addPlaceIds ?? [])]);
+  const namedIds = new Set(selected.filter((place) => explicitlyChosen.has(place.id) || placeMentionedInText(place, request.intentText.toLowerCase())).map((place) => place.id));
+  const tooFar = routeProximityIssue(selected, request, namedIds);
+  if (tooFar) return { valid: false, reason: `${tooFar.from.name} and ${tooFar.to.name} are too far apart for this route (about ${tooFar.km.toFixed(1)} km straight-line). Choose closer stops or name both places explicitly.` };
   if (itinerary.estimatedWalkKm > MAX_WALK_KM[request.walkingPreference]) return { valid: false, reason: "The route's estimated walking distance doesn't match your walking pace." };
-  if (!scheduleForRoute(request, selected, offsetMinutes).fits)
+  const schedule = scheduleForRoute(request, selected, offsetMinutes);
+  if (!schedule.fits)
     return { valid: false, reason: `${resolvePlanDurationHours(request)} hours isn't enough for these stops plus travel, even with shorter visits. Add time or choose fewer places.` };
+  // Verified opening hours are a hard rule for both paths: no stop may be scheduled outside them.
+  if (schedule.hoursConflicts.length) return { valid: false, reason: hoursConflictReason(request, selected, schedule) };
+  if (/\b(?:relaxed|leisurely|slow)\s+(?:lunch|brunch|dinner|breakfast)\b/i.test(request.intentText)
+    && !selected.some((place, index) => isFoodVenue(place) && schedule.visits[index] >= 45))
+    return { valid: false, reason: "A relaxed meal needs at least 45 minutes at a food stop. Add time or change the meal request." };
   return { valid: true };
 }
 
@@ -306,6 +373,7 @@ export function buildItineraryFromSelection(
   const stops: ItineraryStop[] = selected.map((place, index) => {
     const spend = groupSpendForPlace(place, request.partySize);
     const aiReason = options.aiReasons?.[place.id];
+    const hoursKnown = schedule.hoursStatus[index] === "within_hours";
     return {
       id: `stop_${index + 1}`,
       placeId: place.id,
@@ -319,9 +387,13 @@ export function buildItineraryFromSelection(
       sourceName: place.sourceName,
       sourceUrl: place.sourceUrl,
       dataOrigin: place.dataOrigin ?? "curated",
+      // A stop outside verified hours never survives validation; anything not verified is "unknown".
+      hoursStatus: hoursKnown ? "within_hours" : "unknown",
+      hoursNote: describeHours(place, request.date),
       place,
     };
   });
+  const firstStopDelay = selected.length ? Math.max(0, clockToMinutes(schedule.times[0]) - clockToMinutes(timeWindow.startTime) - (options.scheduleOffsetMinutes ?? 0)) : 0;
   const metrics = calculateRouteMetrics(request, selected.map((place) => place.id), byIdMap(selected));
   const placeSpend = selectedSpendAudit(selected, request).selectedGroupSpendUsd ?? Number.POSITIVE_INFINITY;
   const hasLive = selected.some((place) => place.dataOrigin === "realtime_geoapify");
@@ -345,12 +417,32 @@ export function buildItineraryFromSelection(
       hasLive ? "Live map listings are labeled and not reviewed; other stops come from published records." : "Every stop comes from the published nyc-poi-v1 catalog with a source link.",
       ...(hasEstimate ? ["Some spend figures are category estimates, not verified prices."] : []),
       ...(schedule.trimmed ? ["Some visits were shortened to fit your available hours."] : []),
+      ...(firstStopDelay > 0 ? [`The day starts at ${schedule.times[0]}, when ${selected[0].name} opens.`] : []),
+      ...(schedule.waitMinutes > firstStopDelay ? ["A stop starts at its opening time, so the day includes a short wait (30 minutes or less)."] : []),
+      ...(stops.some((stop) => stop.hoursStatus === "unknown") ? ["Some stops have no verified opening hours — check their sources before you go."] : []),
+      ...(/\b(lunch|brunch|dinner|breakfast)\b/i.test(request.intentText) && !selected.some(isFoodVenue) ? ["A dedicated meal stop could not fit these constraints; check food options near the route or add time."] : []),
       ...(metrics.transportSegments.some((segment) => segment.uncertaintyNotice.includes("ferry")) ? ["One leg crosses the harbor by ferry — check the ferry schedule before you go."] : []),
       "Planning allowances are not live prices; transport estimates are not navigation, tickets or ride quotes.",
       "Walking estimates cover only the legs between stops, not inside venues.",
     ],
     version: `${NYC_POI_DATA_VERSION} / ${version}`,
     dataVersionId: NYC_POI_DATA_VERSION,
+    requestSnapshot: {
+      cityCode: request.cityCode,
+      date: request.date,
+      ...(request.adjustment?.laterStart ? { startTime: timeWindow.startTime } : request.startTime ? { startTime: request.startTime } : {}),
+      duration: request.duration,
+      ...(request.durationHours !== undefined ? { durationHours: request.durationHours } : {}),
+      partySize: request.partySize,
+      totalBudgetUsd: request.totalBudgetUsd,
+      interests: [...request.interests],
+      intentText: request.intentText,
+      transportPreference: request.transportPreference,
+      walkingPreference: request.walkingPreference,
+      dining: request.dining,
+      accessibility: request.accessibility,
+      ...(request.weatherPreference ? { weatherPreference: request.weatherPreference } : {}),
+    },
   };
 }
 
@@ -406,7 +498,7 @@ function adjustedResult(request: PlanRequest, candidates: CandidateResult): Plan
   for (const id of addIds) {
     const place = resolvePlace(id);
     if (!place || !isPublishedPlaceAvailableForRequest(place, request))
-      return { mode: "insufficient_information", itinerary: null, insufficiencyReason: `Can't add "${place?.name ?? id}": it isn't a published candidate or doesn't meet the current constraints (budget, closing day).`, intentParse: candidates.intentParse };
+      return { mode: "insufficient_information", itinerary: null, insufficiencyReason: `Can't add "${place?.name ?? id}": it isn't a published candidate or doesn't meet the current constraints (budget, closing day or verified hours).`, intentParse: candidates.intentParse };
     if (!addedPlaces.some((existing) => existing.id === place.id)) addedPlaces.push(place);
   }
   const pinnedPlaces = previousPlaces.filter((place) => pinnedIds.has(place.id) && !excludedIds.has(place.id));
@@ -438,9 +530,11 @@ function adjustedResult(request: PlanRequest, candidates: CandidateResult): Plan
   tryFill(false);
   if (selected.length < targetCount) tryFill(true);
 
-  const ordered = orderRoute(selected.slice(0, effectiveMaxStops), request);
-  let itinerary = buildItineraryFromSelection(request, ordered, "controlled-adjustment-v2", candidates.intentParse, { scheduleOffsetMinutes: adjustment.laterStart ? 90 : 0 });
-  const validation = validateItinerary(request, ordered, itinerary, effectivePolicy, adjustment.laterStart ? 90 : 0);
+  const lockedIdSet = new Set(lockedPlaces.map((place) => place.id));
+  const initialOrder = orderRoute(selected.slice(0, effectiveMaxStops), request);
+  const ordered = repairRouteForHours(request, initialOrder, fillPool, effectivePolicy, lockedIdSet) ?? initialOrder;
+  let itinerary = buildItineraryFromSelection(request, ordered, "controlled-adjustment-v2", candidates.intentParse);
+  const validation = validateItinerary(request, ordered, itinerary, effectivePolicy);
   if (!validation.valid) return { mode: "insufficient_information", itinerary: null, insufficiencyReason: validation.reason, intentParse: candidates.intentParse };
   itinerary = {
     ...itinerary,
@@ -477,6 +571,8 @@ export function inspectModelSelection(request: PlanRequest, selectedIds: string[
   // which require trusted inputs and would otherwise throw instead of refusing.
   if (places.some((place) => (!place.published && place.dataOrigin !== "realtime_geoapify") || !hasCompleteEvidence(place)))
     return { intentParse: candidates.intentParse, selected: null, budgetGuard: null, reason: "The model selected a place without published status or complete source evidence." };
+  if (/\b(lunch|brunch|dinner|breakfast)\b/i.test(request.intentText) && candidates.candidates.some(isFoodVenue) && !places.some(isFoodVenue))
+    return { intentParse: candidates.intentParse, selected: places, budgetGuard: null, reason: "The requested meal stop is missing from the route." };
   const budgetGuard = inspectSelectionBudget(request, places);
   if (!budgetGuard.valid)
     return { intentParse: candidates.intentParse, selected: places, budgetGuard, reason: budgetGuard.unknownPlaceIds.length ? "The selection includes a place whose price can't be shown to fit the budget." : "The selection's place spend plus static transport exceeds the total budget." };

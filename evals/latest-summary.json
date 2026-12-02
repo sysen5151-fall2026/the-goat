@@ -1,0 +1,56 @@
+{
+  "runId": "nyc_eval_2026-11-26T23-20-31-988Z",
+  "pathUnderTest": "controlled_rule_path",
+  "dataVersion": "nyc-poi-v1",
+  "publishedPlaces": 1000,
+  "placesWithVerifiedHours": 423,
+  "promptVersion": "wayly-nyc-planner-prompt-v2",
+  "runtimeVersion": "wayly-nyc-planner-runtime-v1",
+  "openingHoursPolicy": "opening-hours-v1",
+  "modelId": "not_called",
+  "casesFile": "evals/wayly-nyc-eval-cases-v2.json",
+  "casesSha256": "71570d01528dd837",
+  "liveListings": "excluded (curated catalog only, for reproducibility)",
+  "passed": 35,
+  "total": 35,
+  "byLayer": {
+    "Normal": {
+      "pass": 10,
+      "total": 10
+    },
+    "Constraint": {
+      "pass": 8,
+      "total": 8
+    },
+    "Edge": {
+      "pass": 6,
+      "total": 6
+    },
+    "Adversarial": {
+      "pass": 6,
+      "total": 6
+    },
+    "Hours": {
+      "pass": 5,
+      "total": 5
+    }
+  },
+  "modes": {
+    "controlled_fallback": 29,
+    "insufficient_information": 6
+  },
+  "hours": {
+    "stops": 78,
+    "withinHours": 46,
+    "unknown": 32
+  },
+  "model": {
+    "calls": 0,
+    "aiStructured": 0,
+    "fellBack": 0,
+    "inputTokens": 0,
+    "outputTokens": 0,
+    "avgLatencyMs": 0,
+    "repairs": 0
+  }
+}

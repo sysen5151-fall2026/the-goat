@@ -67,9 +67,13 @@ next-env.d.ts
 /lib/tool-argument-guard.ts
 /lib/types.ts
 /scripts/*
+!/scripts/dev.mjs
 !/scripts/verify-nyc-catalog.mjs
 !/scripts/copy-maplibre-worker.mjs
 !/scripts/ch10-local-index-service.mjs
+!/scripts/apply-hours-patches.mjs
+!/scripts/nyc-hours-schema.mjs
+!/scripts/build-eval.mjs
 /app/ops/*
 !/app/ops/page.tsx
 !/app/ops/login/

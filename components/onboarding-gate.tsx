@@ -1,7 +1,7 @@
 "use client";
 
 import { useRef, useState, useSyncExternalStore, type ReactNode } from "react";
-import { CalendarDays, Compass, MapPin, MessageCircle, Route, Sparkles, WalletCards } from "lucide-react";
+import { CalendarDays, Compass, MapPin, MessageCircle, Route, Sparkles } from "lucide-react";
 import { PlaceImage } from "@/components/place-image";
 import { publishedPlaces } from "@/lib/nyc-places";
 
@@ -12,11 +12,6 @@ const slides = [
   { eyebrow: "PLAN", title: "Make the day your own", description: "Describe your day in one sentence — add #tags like #food or #views. Wayly builds a route with costs and sources, and Ask Wayly fine-tunes it." },
 ] as const;
 const featured = publishedPlaces.filter((place) => place.interests.includes("landmark") || place.interests.includes("park")).slice(0, 2);
-
-export function replayOnboarding() {
-  try { window.localStorage.removeItem(KEY); } catch { /* The guide still opens after reload. */ }
-  window.location.reload();
-}
 
 function readSeen(): boolean | null {
   try { return window.localStorage.getItem(KEY) === "done"; } catch { return false; }

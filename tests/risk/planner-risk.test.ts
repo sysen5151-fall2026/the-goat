@@ -33,7 +33,7 @@ vi.mock('@/lib/nyc-planner', async (importOriginal) => {
 
 import { POST } from '@/app/api/plan/route';
 import { executeConfiguredModelPlanner, type PlannerModelConfig } from '@/lib/nyc-model-planner';
-import { publishedPlaces } from '@/lib/nyc-places';
+import { NYC_CATALOG_RELEASE, publishedPlaces } from '@/lib/nyc-places';
 import { calculateRouteMetrics, planWithResolvedCandidates, rankedPlaces, validateModelSelection } from '@/lib/nyc-planner';
 import { inspectRouteMetricsToolArguments } from '@/lib/nyc-tool-argument-guard';
 
@@ -81,7 +81,10 @@ async function callApi() {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(request),
   }));
 }
-type TestPlanResponse = { mode: string; warning?: string; itinerary: Itinerary };
+type TestPlanResponse = {
+  mode: string; warning?: string; itinerary: Itinerary;
+  versions: { catalogReleaseId: string; catalogSha256: string };
+};
 
 beforeEach(() => {
   mocks.create.mockReset();
@@ -197,6 +200,8 @@ describe('P1/P2 API failure containment', () => {
     const body = await response.json() as TestPlanResponse;
     expect(response.status).toBe(200);
     expect(body.mode).toBe('controlled_fallback');
+    expect(body.versions.catalogReleaseId).toBe(NYC_CATALOG_RELEASE.releaseId);
+    expect(body.versions.catalogSha256).toBe(NYC_CATALOG_RELEASE.sha256);
     expect(body.warning).toMatch(/didn't pass validation or was unavailable/);
     expect(body.itinerary.stops.map((stop: { placeId: string }) => stop.placeId)).toEqual(validIds);
     expect(body.itinerary.stops.every((stop: { placeId: string }) => candidates.candidates.some((place) => place.id === stop.placeId))).toBe(true);
@@ -207,6 +212,8 @@ describe('P1/P2 API failure containment', () => {
     mocks.create.mockResolvedValueOnce(toolResponse(validIds)).mockResolvedValueOnce(finalResponse(validIds));
     const body = await (await callApi()).json() as TestPlanResponse;
     expect(body.mode).toBe('ai_structured');
+    expect(body.versions.catalogReleaseId).toBe(NYC_CATALOG_RELEASE.releaseId);
+    expect(body.versions.catalogSha256).toBe(NYC_CATALOG_RELEASE.sha256);
     expect(body.warning).toBeUndefined();
     expect(body.itinerary.stops.map((stop: { placeId: string }) => stop.placeId)).toEqual(validIds);
     expect(fetch).not.toHaveBeenCalled();

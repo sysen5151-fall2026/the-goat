@@ -2,6 +2,7 @@ import type { CandidateFilteringResult } from "@/lib/nyc-candidate-filtering";
 import { isIndividuallyAffordable } from "@/lib/nyc-budget";
 import { distanceKm } from "@/lib/nyc-geo";
 import type { ExpectedSpendSemantics, NycPlace, PlaceCategory, PlanRequest } from "@/lib/nyc-types";
+import { placeSetting, prefersIndoor } from "@/lib/nyc-weather";
 
 /**
  * Curated + realtime dual-layer candidates (ported from mvp2's Amap fallback,
@@ -39,6 +40,9 @@ const CATEGORY_QUERY: Record<PlaceCategory, string> = {
   park: "leisure.park",
   waterfront: "beach,leisure.park",
   food: "catering.restaurant,commercial.marketplace",
+  coffee: "catering.cafe.coffee_shop,catering.cafe.coffee",
+  library: "education.library",
+  shopping: "commercial.books,commercial.marketplace,commercial.shopping_mall,commercial.art",
   views: "tourism.attraction.viewpoint",
   architecture: "tourism.sights",
   history: "heritage,tourism.sights.memorial",
@@ -64,7 +68,7 @@ const CATEGORY_ESTIMATE_USD: Array<{ prefix: string; usd: number; label: string 
   { prefix: "entertainment.theme_park", usd: 40, label: "amusement park" },
   { prefix: "tourism.attraction", usd: 20, label: "attraction" },
 ];
-const FREE_PREFIXES = ["leisure.park", "beach", "heritage", "tourism.attraction.viewpoint", "tourism.sights.memorial", "tourism.sights", "leisure.square"];
+const FREE_PREFIXES = ["leisure.park", "beach", "heritage", "tourism.attraction.viewpoint", "tourism.sights.memorial", "tourism.sights", "leisure.square", "education.library"];
 
 type GeoapifyFeature = {
   properties?: {
@@ -252,7 +256,10 @@ export async function augmentCandidatesWithRealtimeGeoapify(
   for (const place of accepted) byInterest.set(place.interests[0], [...(byInterest.get(place.interests[0]) ?? []), place]);
   const interleaved: NycPlace[] = [];
   while (interleaved.length < accepted.length) for (const list of byInterest.values()) if (list.length) interleaved.push(list.shift() as NycPlace);
-  const realtime = interleaved.slice(0, MAX_REALTIME_CANDIDATES_PER_REQUEST);
+  // Wet day / "prefer indoor": indoor live listings take the limited slots first (stable order otherwise).
+  const settingRank = { indoor: 0, mixed: 1, outdoor: 2 } as const;
+  const ordered = prefersIndoor(request) ? [...interleaved].sort((a, b) => settingRank[placeSetting(a)] - settingRank[placeSetting(b)]) : interleaved;
+  const realtime = ordered.slice(0, MAX_REALTIME_CANDIDATES_PER_REQUEST);
   const curatedSlots = Math.max(0, MAX_MIXED_CANDIDATE_COUNT - realtime.length);
   const merged = [...filtering.candidates.slice(0, curatedSlots), ...realtime];
   return {
