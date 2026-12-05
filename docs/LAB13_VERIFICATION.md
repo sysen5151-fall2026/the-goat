@@ -47,3 +47,13 @@ forecast. The API completed planning without forecast data.
   out-of-shortlist IDs, and verify controlled fallback.
 - The November 28 browser demo is the recorded signed-in UI evidence. The
   December 5 session and API measurements used a controlled identity fixture.
+
+## Public demonstration address
+
+On December 5 the production `workers.dev` route was disabled. We re-enabled
+the original production route and opened the [Wayly demonstration site](https://wayly-nyc-mvp1.wayly.workers.dev/).
+The welcome screen and the Wayly sign-in form rendered in the browser.
+Cloudflare showed the existing deployment `8659f94f`, published November 30
+at 04:52 UTC. The route restoration kept that deployment in service. The
+separate `f1c76da` API evidence above used the final code baseline. No final-code
+authenticated browser replay was performed on the public site.
