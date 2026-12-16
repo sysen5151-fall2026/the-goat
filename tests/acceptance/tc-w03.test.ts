@@ -111,6 +111,18 @@ void test("live listings without a source URL are rejected", async () => {
   assert.equal(out.candidates.filter((p) => p.id.startsWith("geo-")).length, 0);
 });
 
+void test("fee=yes gallery does not inherit the free gallery allowance", async () => {
+  const gallery = feature(200, freeSpots(1)[0]);
+  gallery.properties.name = "Test Paid Gallery";
+  gallery.properties.categories = ["entertainment.culture.gallery"];
+  gallery.properties.datasource.raw.fee = "yes";
+  const { out } = await runLive(okFetch([gallery]));
+  const live = out.candidates.find((p) => p.name === "Test Paid Gallery");
+  assert.ok(live, "paid gallery should remain an eligible estimated listing");
+  assert.equal(live.expectedSpendSemantics, "category_estimate");
+  assert.equal(live.planningAllowanceUsd, 20);
+});
+
 for (const [label, impl] of [
   ["network failure", async () => { throw new Error("ECONNRESET"); }],
   ["HTTP 500", async () => ({ ok: false, status: 500, json: async () => ({}) })],

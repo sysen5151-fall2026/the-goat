@@ -24,7 +24,7 @@ import type { AskAction } from "@/lib/nyc-ask";
 import { weatherChipText } from "@/lib/nyc-weather";
 import { effectiveInterests, parseHashtags } from "@/lib/nyc-hashtags";
 import { resolveTimeWindowPolicy } from "@/lib/nyc-time-window";
-import { formatClock, formatTimeRange, isAgeRestricted, routeTitle, travelSummary, twelveHourText } from "@/lib/nyc-display";
+import { formatClock, formatTimeRange, isAgeRestricted, routeTitle, travelSummary, twelveHourText, zeroSpendLabel } from "@/lib/nyc-display";
 import { nycHolidayFor } from "@/lib/nyc-holidays";
 import { intervalsFor } from "@/lib/nyc-opening-hours";
 import { OnboardingGate } from "@/components/onboarding-gate";
@@ -545,7 +545,7 @@ function StopRow({ stop, place, index, highlighted, changed, onClick }: { stop: 
     <span className="min-w-0 flex-1">
       <strong className="block truncate text-[15px] font-bold text-ink">{place.name}</strong>
       <span className="mt-1 flex items-center gap-1 truncate text-xs font-medium text-muted-ink"><MapPin className="size-3.5 shrink-0" />{place.neighborhood}</span>
-      <span className="mt-1.5 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs"><span className="flex items-center gap-1 font-semibold text-pine"><Clock3 className="size-3.5" />{formatTimeRange(stop.time, stop.durationMinutes)}</span><span className="font-medium text-muted-ink">{stop.expectedSpendUsd ? `${stop.spendEstimated ? "~" : ""}$${stop.expectedSpendUsd}` : "Free"}</span>{stop.dataOrigin === "realtime_geoapify" && <span className="rounded-full bg-rust/10 px-2 py-0.5 text-[10px] font-bold text-rust">Live listing</span>}{changed && <span className="rounded-full bg-rust/10 px-2 py-0.5 text-[10px] font-bold text-rust">Updated</span>}{stop.hoursStatus === "unknown" && <span className="rounded-full bg-[#fff4df] px-2 py-0.5 text-[10px] font-bold text-[#8a5a16]">Hours not verified</span>}{isAgeRestricted(place) && <span className="rounded-full bg-ink/10 px-2 py-0.5 text-[10px] font-bold text-ink">21+</span>}</span>
+      <span className="mt-1.5 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs"><span className="flex items-center gap-1 font-semibold text-pine"><Clock3 className="size-3.5" />{formatTimeRange(stop.time, stop.durationMinutes)}</span><span className="font-medium text-muted-ink">{stop.expectedSpendUsd ? `${stop.spendEstimated ? "~" : ""}$${stop.expectedSpendUsd}` : zeroSpendLabel(stop)}</span>{stop.dataOrigin === "realtime_geoapify" && <span className="rounded-full bg-rust/10 px-2 py-0.5 text-[10px] font-bold text-rust">Live listing</span>}{changed && <span className="rounded-full bg-rust/10 px-2 py-0.5 text-[10px] font-bold text-rust">Updated</span>}{stop.hoursStatus === "unknown" && <span className="rounded-full bg-[#fff4df] px-2 py-0.5 text-[10px] font-bold text-[#8a5a16]">Hours not verified</span>}{isAgeRestricted(place) && <span className="rounded-full bg-ink/10 px-2 py-0.5 text-[10px] font-bold text-ink">21+</span>}</span>
     </span>
     <ChevronRight className="size-[18px] shrink-0 text-muted-ink" />
   </button>;
@@ -609,7 +609,7 @@ function StopDetailScreen({ itinerary, index, date, selectedTransport, onBack, o
       </div>
       <div className="grid grid-cols-4 gap-2">
         <Fact icon={Clock3} value={`${stop.durationMinutes}m`} label="Visit" />
-        <Fact icon={WalletCards} value={stop.expectedSpendUsd ? `~$${stop.expectedSpendUsd}` : "Free"} label={stop.expectedSpendUsd ? "Est. spend" : "Admission"} />
+        <Fact icon={WalletCards} value={stop.expectedSpendUsd ? `~$${stop.expectedSpendUsd}` : zeroSpendLabel(stop)} label={stop.expectedSpendUsd ? "Est. spend" : "Admission"} />
         <Fact icon={nextLeg ? Footprints : Check} value={nextLeg ? `${nextLeg.estimatedMinutes.min}–${nextLeg.estimatedMinutes.max}m` : "End"} label={nextLeg ? "Next leg" : "Last stop"} />
         <Fact icon={Clock3} value={hoursFact.value} label={hoursFact.label} />
       </div>
@@ -641,7 +641,7 @@ function BudgetSourcesScreen({ itinerary, request, legacySavedPlan, focus, avata
 
   const transportCost = itinerary.transportSegments.reduce((total, segment) => total + (segment.estimatedCostUsd ? (segment.estimatedCostUsd.min + segment.estimatedCostUsd.max) / 2 : 0), 0);
   const slices = [
-    ...itinerary.stops.map((stop, index) => ({ label: `${index + 1}. ${stop.name.replace(/\s*\([^)]*\)\s*$/, "")}`, value: stop.expectedSpendUsd, estimated: stop.spendEstimated, color: chartColors[index % chartColors.length] })),
+    ...itinerary.stops.map((stop, index) => ({ label: `${index + 1}. ${stop.name.replace(/\s*\([^)]*\)\s*$/, "")}`, value: stop.expectedSpendUsd, estimated: stop.spendEstimated, color: chartColors[index % chartColors.length], zeroLabel: zeroSpendLabel(stop) })),
     { label: itinerary.transportSegments.length && itinerary.transportSegments.every((segment) => segment.recommendedMode === "walk") ? "Walking" : "Transit & taxis", value: Math.round(transportCost), estimated: true, color: chartColors[5], zeroLabel: "$0" },
   ];
   const total = itinerary.estimatedTotalSpendUsd.max;
@@ -658,7 +658,7 @@ function BudgetSourcesScreen({ itinerary, request, legacySavedPlan, focus, avata
         </svg>
         <div className="absolute inset-0 grid place-content-center text-center"><strong className="text-[22px] font-extrabold leading-none text-ink">${total}</strong><small className="mt-1 text-[11px] font-medium text-muted-ink">{legacySavedPlan ? "estimated total" : `of $${request.totalBudgetUsd}`}</small></div>
       </div>
-      <ul className="min-w-0 flex-1 space-y-2">{slices.map((slice) => <li key={slice.label} className="flex items-center gap-2 text-[13px]"><span className="size-2.5 shrink-0 rounded-full" style={{ background: slice.color }} /><span className="line-clamp-2 min-w-0 flex-1 font-medium leading-4 text-ink" title={slice.label}>{slice.label}</span><span className="font-bold text-ink">{slice.value ? `${slice.estimated ? "~" : ""}$${slice.value}` : ("zeroLabel" in slice && slice.zeroLabel) || "Free"}</span></li>)}</ul>
+      <ul className="min-w-0 flex-1 space-y-2">{slices.map((slice) => <li key={slice.label} className="flex items-center gap-2 text-[13px]"><span className="size-2.5 shrink-0 rounded-full" style={{ background: slice.color }} /><span className="line-clamp-2 min-w-0 flex-1 font-medium leading-4 text-ink" title={slice.label}>{slice.label}</span><span className="font-bold text-ink">{slice.value ? `${slice.estimated ? "~" : ""}$${slice.value}` : slice.zeroLabel}</span></li>)}</ul>
     </div>
     {remaining !== null && <><div className="mt-4 h-2 overflow-hidden rounded-full bg-line"><div className={`h-full rounded-full ${remaining >= 0 ? "bg-pine" : "bg-rust"}`} style={{ width: `${Math.min(100, request.totalBudgetUsd ? (total / request.totalBudgetUsd) * 100 : 100)}%` }} /></div>
     <p className={`mt-2 flex items-center gap-1.5 text-[13px] font-semibold ${remaining >= 0 ? "text-pine" : "text-rust"}`}>{remaining >= 0 ? <CircleCheck className="size-4" /> : <CircleAlert className="size-4" />}{remaining >= 0 ? `$${remaining} left — you're under budget` : `$${-remaining} over the trip budget`}</p></>}
