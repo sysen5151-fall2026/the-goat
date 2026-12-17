@@ -400,7 +400,7 @@ export function buildItineraryFromSelection(
   const hasEstimate = stops.some((stop) => stop.spendEstimated);
   return {
     id: `nyc_${crypto.randomUUID()}`,
-    status: "valid",
+    status: "draft",
     title: resolvePlanDurationHours(request) >= 8 ? "Your NYC day" : "Your NYC half day",
     overview: hasLive
       ? `Selected ${selected.length} stops from the published NYC catalog and live map listings: ${selected.map((place) => place.name).join(", ")}. Live listings are not reviewed — confirm hours, prices and access before you go.`
@@ -456,6 +456,7 @@ function controlledResult(request: PlanRequest, candidates: CandidateResult): Pl
   const itinerary = buildItineraryFromSelection(request, selected, "controlled-planner-v3", candidates.intentParse);
   const validation = validateItinerary(request, selected, itinerary, candidates.stopCountPolicy);
   if (!validation.valid) return { mode: "insufficient_information", itinerary: null, insufficiencyReason: validation.reason, intentParse: candidates.intentParse };
+  itinerary.status = "valid";
   storeItinerary(itinerary);
   return { mode: "controlled_fallback", itinerary, intentParse: candidates.intentParse };
 }
@@ -538,6 +539,7 @@ function adjustedResult(request: PlanRequest, candidates: CandidateResult): Plan
   if (!validation.valid) return { mode: "insufficient_information", itinerary: null, insufficiencyReason: validation.reason, intentParse: candidates.intentParse };
   itinerary = {
     ...itinerary,
+    status: "valid",
     adjustmentPreservation: {
       pinnedPlaceIds: pinnedPlaces.map((place) => place.id),
       keptPlaceIds: survivorPlaces.filter((place) => ordered.some((item) => item.id === place.id)).map((place) => place.id),
@@ -579,6 +581,7 @@ export function inspectModelSelection(request: PlanRequest, selectedIds: string[
   const itinerary = buildItineraryFromSelection(request, places, "ai-structured-v2", candidates.intentParse, { aiReasons });
   const validation = validateItinerary(request, places, itinerary, policy);
   if (!validation.valid) return { intentParse: candidates.intentParse, selected: places, budgetGuard, reason: validation.reason };
+  itinerary.status = "valid";
   return { intentParse: candidates.intentParse, selected: places, budgetGuard, itinerary };
 }
 

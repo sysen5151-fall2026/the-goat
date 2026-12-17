@@ -132,7 +132,10 @@ function pricingFor(categories: string[], raw: Record<string, unknown>): { usd: 
   if (fee === "no") return { usd: 0, semantics: "free", note: "Listed as free on OpenStreetMap; not verified by Wayly." };
   for (const { prefix, usd, label } of CATEGORY_ESTIMATE_USD) {
     if (categories.some((category) => category.startsWith(prefix))) {
-      if (usd === 0) return { usd: 0, semantics: "free", note: `Most ${label}s are free to enter; not verified by Wayly.` };
+      if (usd === 0) {
+        if (fee === "yes") continue;
+        return { usd: 0, semantics: "free", note: `Most ${label}s are free to enter; not verified by Wayly.` };
+      }
       return { usd, semantics: "category_estimate", note: `Estimated ~$${usd}/person for a ${label} — a category estimate, not a verified price.` };
     }
   }

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { formatClock, formatTimeRange, twelveHourText, isAgeRestricted, routeTitle, spendLabel, travelSummary } from "./nyc-display.ts";
+import { formatClock, formatTimeRange, twelveHourText, isAgeRestricted, routeTitle, spendLabel, travelSummary, zeroSpendLabel } from "./nyc-display.ts";
 import type { Itinerary, ItineraryStop, NycPlace, TransportSegment } from "./nyc-types.ts";
 
 const place = (name: string, neighborhood: string, interests: NycPlace["interests"]) => ({ name, neighborhood, interests }) as NycPlace;
@@ -39,6 +39,13 @@ void test("age restriction and spend wording", () => {
   assert.equal(spendLabel({ planningAllowanceUsd: 35, expectedSpendSemantics: "per_person_reference" }), "~$35 / person (est.)");
   assert.equal(spendLabel({ planningAllowanceUsd: 0 }), "Free");
   assert.equal(spendLabel({ planningAllowanceUsd: 80, expectedSpendSemantics: "group_fixed" }, { short: true }), "~$80 total");
+});
+
+void test("zero-allowance stop wording reflects live price evidence", () => {
+  assert.equal(zeroSpendLabel({ dataOrigin: "curated", place: { expectedSpendSemantics: "free" } }), "Free");
+  assert.equal(zeroSpendLabel({ dataOrigin: "realtime_geoapify", place: { expectedSpendSemantics: "free" } }), "Likely free · verify");
+  assert.equal(zeroSpendLabel({ dataOrigin: "realtime_geoapify", place: { expectedSpendSemantics: "unknown" } }), "Price unknown");
+  assert.equal(zeroSpendLabel({ dataOrigin: "realtime_geoapify", place: {} }), "Price unknown");
 });
 
 void test("itinerary type stays compatible", () => {

@@ -6,7 +6,7 @@
  */
 import type { Itinerary, ItineraryStop } from "./nyc-types.ts";
 import { googleMapsPlaceUrl, googleMapsRouteUrl, type HandoffMode } from "./map-links.ts";
-import { formatClock, formatTimeRange, routeTitle } from "./nyc-display.ts";
+import { formatClock, formatTimeRange, routeTitle, zeroSpendLabel } from "./nyc-display.ts";
 
 export type SharePayload = { title: string; text: string };
 
@@ -48,7 +48,7 @@ export function buildStopShareText(stop: ItineraryStop, options: { endTime?: str
   const lines: string[] = [stop.name];
   const when = stop.durationMinutes ? formatTimeRange(stop.time, stop.durationMinutes) : options.endTime ? `${formatClock(stop.time)} – ${formatClock(options.endTime)}` : formatClock(stop.time);
   lines.push(place?.neighborhood ? `${when} · ${place.neighborhood}` : when);
-  lines.push(stop.expectedSpendUsd ? `Estimated group spend: ${stop.spendEstimated ? "~" : ""}$${stop.expectedSpendUsd} (not a quote)` : "Estimated group spend: Free");
+  lines.push(stop.expectedSpendUsd ? `Estimated group spend: ${stop.spendEstimated ? "~" : ""}$${stop.expectedSpendUsd} (not a quote)` : `Estimated group spend: ${zeroSpendLabel(stop)}`);
   if (stop.sourceUrl) lines.push(`Source: ${stop.sourceUrl}`);
   if (place && Number.isFinite(place.latitude) && Number.isFinite(place.longitude)) lines.push(`Google Maps: ${googleMapsPlaceUrl({ latitude: place.latitude, longitude: place.longitude })}`);
   return { title: stop.name, text: lines.join("\n") };

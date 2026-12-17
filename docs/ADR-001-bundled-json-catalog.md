@@ -60,10 +60,22 @@ restart the dev server after a catalog edit so the gate runs again.
 
 ## Release and restore procedure
 
-Review catalog changes against sources first. Assign a new release ID and update
-the count/hash only after review. Commit the catalog and release metadata in the
-same change. Run catalog and risk tests, type checking and the application build.
-Merge the reviewed change before releasing the application bundle.
+Prepare one reviewed-record change in a proposal JSON file with `placeId`,
+`expectedReleaseId`, a new `nextReleaseId`, and `changes`. The changes must
+repeat `sourceName`, `sourceUrl`, and `reviewedOn` so the source is explicit.
+Run `node scripts/prepare-nyc-catalog-update.mjs PROPOSAL.json NEW_OUTPUT_DIR`.
+The command checks the current release, the source URL response, the proposed
+record and the complete new bundle, then reads the staged files back. It does
+not alter the approved catalog or publish anything. A successful HTTP response
+does not prove the page's facts; the reviewer must inspect the page and the
+proposed planning facts for the named place.
+
+After source review, copy the staged catalog and release metadata into `data/`
+in the same pull request. Run catalog and risk tests, type checking and the
+application build. Merge the reviewed change before releasing the application
+bundle; confirm the deployed release ID/hash and an in-progress itinerary's
+original version. Invalid proposals, unavailable sources and failed staging
+writes leave the approved catalog untouched.
 
 For restore, restore the previous catalog AND release metadata from the same
 approved commit, rerun the gate/tests, and build/redeploy that revision. A file

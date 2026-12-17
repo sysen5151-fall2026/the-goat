@@ -1,5 +1,5 @@
 import { describeHours } from "@/lib/nyc-opening-hours";
-import { resolvePlanDurationHours } from "@/lib/nyc-geo";
+import { distanceKm, resolvePlanDurationHours } from "@/lib/nyc-geo";
 import { planVisitSchedule } from "@/lib/nyc-route-quality";
 import type { Itinerary, PlanRequest, TransportSegment } from "@/lib/nyc-types";
 
@@ -54,7 +54,11 @@ async function fetchLeg(from: [number, number], to: [number, number], mode: stri
     const geometry = feature?.geometry;
     if (!geometry || typeof feature?.properties?.time !== "number" || typeof feature.properties.distance !== "number") return null;
     const lines = (geometry.type === "MultiLineString" ? geometry.coordinates : [geometry.coordinates]) as number[][][];
-    const leg = { coordinates: lines.flat().map((point) => [point[0], point[1]] as [number, number]), meters: feature.properties.distance, seconds: feature.properties.time };
+    const coordinates = lines.flat().map((point) => [point[0], point[1]] as [number, number]);
+    const near = (actual: [number, number], expected: [number, number]) =>
+      distanceKm({ longitude: actual[0], latitude: actual[1] }, { longitude: expected[0], latitude: expected[1] }) <= 0.3;
+    if (coordinates.length < 2 || !near(coordinates[0], from) || !near(coordinates[coordinates.length - 1], to)) return null;
+    const leg = { coordinates, meters: feature.properties.distance, seconds: feature.properties.time };
     if (cache.size > 500) cache.delete(cache.keys().next().value as string);
     cache.set(cacheKey, leg);
     return leg;
@@ -69,7 +73,11 @@ const WALK_SWITCH_MINUTES = 30;
 const MAX_DAY_WALK_KM = { easy: 5.5, balanced: 12, active: 18 } as const;
 
 export async function validateItineraryRoute(itinerary: Itinerary, request: PlanRequest): Promise<Itinerary> {
-  if (!routingKey() || itinerary.stops.length < 2) return { ...itinerary, routeSource: "estimate" };
+  if (itinerary.stops.length < 2) return { ...itinerary, routeSource: "estimate" };
+  if (!routingKey()) return { ...itinerary, routeSource: "estimate", warnings: [...itinerary.warnings, "Street routing is unavailable; travel times remain estimates."] };
+  if (itinerary.transportSegments.length !== itinerary.stops.length - 1 || itinerary.transportSegments.some((segment, index) =>
+    segment.fromStopId !== itinerary.stops[index].id || segment.toStopId !== itinerary.stops[index + 1].id))
+    return { ...itinerary, routeSource: "estimate", routeGeometry: undefined, warnings: [...itinerary.warnings, "Street routing could not check every adjacent stop; travel times remain estimates."] };
   const point = (stopId: string): [number, number] | null => {
     const stop = itinerary.stops.find((item) => item.id === stopId);
     return stop ? [stop.place.longitude, stop.place.latitude] : null;
@@ -142,6 +150,7 @@ export async function validateItineraryRoute(itinerary: Itinerary, request: Plan
     transportSegments,
     estimatedTotalSpendUsd,
     warnings: [
+      ...(validated < legs.length ? ["Street routing could not check every adjacent stop; some travel times remain estimates."] : []),
       ...(extraCost.max > 0 ? ["A walking leg was switched to transit after street routing; its fare is included in the estimate."] : []),
       ...(stops.some((stop, index) => stop.durationMinutes < itinerary.stops[index].durationMinutes) ? ["Some visits were shortened after street travel times were checked."] : []),
       ...itinerary.warnings,

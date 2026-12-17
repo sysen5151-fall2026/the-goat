@@ -1,4 +1,4 @@
-import type { Itinerary, NycPlace, PlaceCategory } from "./nyc-types.ts";
+import type { Itinerary, ItineraryStop, NycPlace, PlaceCategory } from "./nyc-types.ts";
 
 /**
  * Display helpers shared by the itinerary, detail, costs, explore and share
@@ -113,4 +113,10 @@ export function spendLabel(place: Pick<NycPlace, "planningAllowanceUsd" | "expec
   const suffix = options.short ? "" : " (est.)";
   if (place.expectedSpendSemantics === "group_fixed") return `~$${place.planningAllowanceUsd} total${suffix}`;
   return `~$${place.planningAllowanceUsd} / person${suffix}`;
+}
+
+/** A zero planning allowance on an unreviewed live listing is not a verified price. */
+export function zeroSpendLabel(stop: Pick<ItineraryStop, "dataOrigin"> & { place?: Pick<NycPlace, "expectedSpendSemantics"> }) {
+  if (stop.dataOrigin !== "realtime_geoapify") return "Free";
+  return stop.place?.expectedSpendSemantics === "free" ? "Likely free · verify" : "Price unknown";
 }

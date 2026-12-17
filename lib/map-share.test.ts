@@ -80,6 +80,15 @@ void test("stop share text", () => {
   assert.match(text, /query=40\.779437,-73\.963244/);
 });
 
+void test("stop sharing does not present unreviewed zero allowance as free", () => {
+  const base = itinerary.stops[0];
+  const live = { ...base, dataOrigin: "realtime_geoapify", expectedSpendUsd: 0, place: { ...base.place, expectedSpendSemantics: "free" } } as ItineraryStop;
+  assert.match(buildStopShareText(live).text, /\nEstimated group spend: Likely free · verify\n/);
+  assert.match(buildStopShareText({ ...live, place: { ...live.place, expectedSpendSemantics: "unknown" } }).text, /\nEstimated group spend: Price unknown\n/);
+  assert.match(buildStopShareText({ ...base, expectedSpendUsd: 0 }).text, /\nEstimated group spend: Free\n/);
+  assert.match(buildStopShareText({ ...live, expectedSpendUsd: 25, spendEstimated: true }).text, /\nEstimated group spend: ~\$25 \(not a quote\)\n/);
+});
+
 void test("deliverShare: native, cancelled, clipboard fallback", async () => {
   const payload = { title: "t", text: "x" };
   assert.equal(await deliverShare(payload, { share: async () => {} }), "shared");
