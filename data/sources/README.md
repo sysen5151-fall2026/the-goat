@@ -1,17 +1,17 @@
-# 1000 个已发布地点的逐条来源
+# Per-record sources for the 1000 published places
 
-[`nyc-published-1000-sources-2026-11-23.csv`](./nyc-published-1000-sources-2026-11-23.csv) 对应 [`nyc-poi-v1.json`](../nyc-poi-v1.json) 中全部 1000 个 `published: true` 的地点，每处一行。[本轮新增 500 条的独立来源表](./nyc-added-500-sources-2026-11-23.csv) 方便单独汇报。目录还保留 10 条未发布记录，不计入可推荐地点。[上一版 500 条来源表](./nyc-published-500-sources-2026-11-23.csv) 保留为历史快照。
+[`nyc-published-1000-sources-2026-11-23.csv`](./nyc-published-1000-sources-2026-11-23.csv) matches all 1000 places with `published: true` in [`nyc-poi-v1.json`](../nyc-poi-v1.json), one row per place. [The standalone source table for the 500 places added this round](./nyc-added-500-sources-2026-11-23.csv) is there for a separate report. The catalog also keeps 10 unpublished records, which do not count as recommendable places. [The previous 500-place source table](./nyc-published-500-sources-2026-11-23.csv) is kept as a historical snapshot.
 
-| 批次 | 入选数量 | 内容 |
+| Batch | Count included | Contents |
 | --- | ---: | --- |
-| 原有目录 | 330 | 首批景点、餐饮和公共地点 |
-| 首次补充 | 170 | 餐厅 80、咖啡馆 30、图书馆 15、其他室内地点 35、公园滨水地点 10 |
-| 本轮补充 | 500 | 餐厅 213、咖啡/烘焙/书店等 148、图书馆/公园/文化场所等 139 |
+| Existing catalog | 330 | First batch of sights, food, and public places |
+| First addition | 170 | 80 restaurants, 30 cafés, 15 libraries, 35 other indoor places, and 10 parks and waterfront places |
+| This round | 500 | 213 restaurants, 148 coffee shops, bakeries, bookstores, and similar places, and 139 libraries, parks, cultural venues, and similar places |
 
-本轮新增 500 条覆盖曼哈顿 122、布鲁克林 183、皇后区 104、布朗克斯 40、史泰登岛 51。按目录主标签统计，餐饮 277、咖啡 35、购物 49、图书馆 24、公园 66、滨水 29、艺术 11、博物馆 8、科学 1；餐饮包含餐厅与烘焙等地点。
+The 500 places added this round cover 122 in Manhattan, 183 in Brooklyn, 104 in Queens, 40 in the Bronx, and 51 on Staten Island. Counted by the catalog's primary tag: 277 food, 35 coffee, 49 shopping, 24 libraries, 66 parks, 29 waterfront, 11 art, 8 museums, and 1 science. Food includes restaurants, bakeries, and similar places.
 
-CSV 的 `catalogSourceUrl` 是产品向用户展示的主要地点来源；`selectionSourceUrl` 和 `selectionBasis` 记录入选依据（有则填，例如餐厅指南）；`coordinateSourceUrl` 是地址或地图点依据；`statusSourceUrl` 是状态依据；`hoursSourceUrl` 是常规每周开放时段依据。`verificationStatus` 和 `verificationNotes` 说明逐条核验范围及缺口。空列表示本轮没有记录该项证据，**不表示地点没有营业或到访限制**。价格仅是行程规划参考值，不是实时菜单或票价。
+In the CSV, `catalogSourceUrl` is the main place source the product shows to users. `selectionSourceUrl` and `selectionBasis` record why a place was included (filled in when that evidence exists, for example a restaurant guide). `coordinateSourceUrl` is the basis for the address or map point. `statusSourceUrl` is the basis for status. `hoursSourceUrl` is the basis for regular weekly hours. `verificationStatus` and `verificationNotes` describe what was checked for that row and what is still missing. An empty column means this round did not record that piece of evidence. **It does not mean the place has no business-hours or visit restrictions.** Prices are planning reference values only, not a live menu or ticket price.
 
-前 500 条沿用此前目录和来源表，本轮没有逐页重新核对。新增餐厅以官网现址及指南入选记录筛选；其他店铺、图书馆、文化场所和公园的地址、坐标与状态证据详见对应行。部分公园地图点位于官方标出的园内设施，**不是实测街道入口**；部分游乐区限制无儿童陪同的成年人入内，应沿公共公园路径游览并遵守现场标志。画廊展期、节假日、临时闭馆与餐厅订位可能改变，到访前仍需查看链接。
+The first 500 rows reuse the earlier catalog and source tables. This round did not recheck them page by page. New restaurants were screened from the current official address and from guide-selection records. Address, coordinate, and status evidence for the other shops, libraries, cultural venues, and parks is on the matching row. Some park map points sit on an in-park facility marked by the official source. **They are not a measured street entrance.** Some play areas restrict adults who are not accompanying a child. Stay on the public park paths and follow the signs on site. Gallery runs, holidays, temporary closures, and restaurant reservations can change, so the links should still be checked before a visit.
 
-截至 2026-11-23，1000 个已发布地点中有 423 个记录了来源支持的常规每周时段；其余 577 个会在行程中显示“Hours not verified”。`npm run verify:catalog` 检查目录结构，不会打开并实时验证全部来源链接或临时营业状态。
+As of 2026-11-23, 423 of the 1000 published places have a source-backed regular weekly schedule. The other 577 show "Hours not verified" on an itinerary. `npm run verify:catalog` checks catalog structure. It does not open and live-check every source link or temporary operating status.

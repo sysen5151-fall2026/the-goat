@@ -25,3 +25,7 @@ The NYC MVP plans short visits from 1000 published places in a 1010-record, sour
 ## Evidence boundary
 
 Run the verification commands in the root README to establish local field and build checks. They do not prove real-world place availability, live transit performance, ticket inventory, source URL validity, or user outcomes.
+
+## Course project context
+
+This repository began as a technology-neutral scaffold for the Cornell SYSEN 5151 team project. The current Wayly NYC MVP is the implemented application; course planning and demonstration material remains under [`jingbo-plan/`](./jingbo-plan/).

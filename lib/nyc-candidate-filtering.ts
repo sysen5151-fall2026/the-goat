@@ -17,7 +17,6 @@ export const MAX_CANDIDATE_COUNT = 8;
 
 type SpecificitySignal = { label: string; intentTerms: string[]; placeTerms: string[]; matchNameOnly?: boolean; remoteAnchor?: boolean };
 
-// English equivalents of mvp2's Beijing theme signals (长城 / 园林 / 798 / 胡同 …).
 const specificitySignals: SpecificitySignal[] = [
   { label: "Harbor & immigration history", intentTerms: ["statue of liberty", "lady liberty", "ellis island", "immigration"], placeTerms: ["liberty", "ellis", "immigration", "tenement"], remoteAnchor: true },
   { label: "Art", intentTerms: ["art", "painting", "gallery", "modern art", "impressionist", "sculpture"], placeTerms: ["art", "moma", "guggenheim", "metropolitan", "brooklyn museum", "whitney", "frick", "neue galerie", "cloisters", "noguchi", "sculpture", "ps1", "galerie", "design"] },
