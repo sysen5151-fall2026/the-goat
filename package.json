@@ -18,7 +18,8 @@
     "index:local": "node scripts/ch10-local-index-service.mjs",
     "postinstall": "node scripts/copy-maplibre-worker.mjs",
     "test:risk": "vitest run --config vitest.risk.config.ts",
-    "test:catalog": "node --test tests/catalog/catalog-release.test.mjs"
+    "test:acceptance": "node --experimental-strip-types --loader ./scripts/test-alias-loader.mjs --test lib/*.test.ts tests/acceptance/tc-*.test.ts",
+    "test:catalog": "node --test tests/catalog/catalog-release.test.mjs tests/catalog/catalog-maintenance.test.mjs"
   },
   "dependencies": {
     "@base-ui/react": "1.7.0",

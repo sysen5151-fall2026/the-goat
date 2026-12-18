@@ -94,6 +94,8 @@ next-env.d.ts
 /scripts/*
 !/scripts/dev.mjs
 !/scripts/verify-nyc-catalog.mjs
+!/scripts/prepare-nyc-catalog-update.mjs
+!/scripts/test-alias-loader.mjs
 !/scripts/copy-maplibre-worker.mjs
 !/scripts/ch10-local-index-service.mjs
 !/scripts/apply-hours-patches.mjs

@@ -202,7 +202,7 @@ export type AdjustmentPreservation = {
 
 export type Itinerary = {
   id: string;
-  status: "valid";
+  status: "draft" | "valid";
   title: string;
   overview: string;
   stops: ItineraryStop[];

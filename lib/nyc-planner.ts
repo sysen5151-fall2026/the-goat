@@ -400,7 +400,7 @@ export function buildItineraryFromSelection(
   const hasEstimate = stops.some((stop) => stop.spendEstimated);
   return {
     id: `nyc_${crypto.randomUUID()}`,
-    status: "valid",
+    status: "draft",
     title: resolvePlanDurationHours(request) >= 8 ? "Your NYC day" : "Your NYC half day",
     overview: hasLive
       ? `Selected ${selected.length} stops from the published NYC catalog and live map listings: ${selected.map((place) => place.name).join(", ")}. Live listings are not reviewed — confirm hours, prices and access before you go.`
@@ -456,6 +456,7 @@ function controlledResult(request: PlanRequest, candidates: CandidateResult): Pl
   const itinerary = buildItineraryFromSelection(request, selected, "controlled-planner-v3", candidates.intentParse);
   const validation = validateItinerary(request, selected, itinerary, candidates.stopCountPolicy);
   if (!validation.valid) return { mode: "insufficient_information", itinerary: null, insufficiencyReason: validation.reason, intentParse: candidates.intentParse };
+  itinerary.status = "valid";
   storeItinerary(itinerary);
   return { mode: "controlled_fallback", itinerary, intentParse: candidates.intentParse };
 }
@@ -538,6 +539,7 @@ function adjustedResult(request: PlanRequest, candidates: CandidateResult): Plan
   if (!validation.valid) return { mode: "insufficient_information", itinerary: null, insufficiencyReason: validation.reason, intentParse: candidates.intentParse };
   itinerary = {
     ...itinerary,
+    status: "valid",
     adjustmentPreservation: {
       pinnedPlaceIds: pinnedPlaces.map((place) => place.id),
       keptPlaceIds: survivorPlaces.filter((place) => ordered.some((item) => item.id === place.id)).map((place) => place.id),
@@ -556,10 +558,10 @@ export function planWithResolvedCandidates(request: PlanRequest, candidates: Can
 
 /* ---------- Model selection checks ---------- */
 
-export type ModelSelectionInspection = { intentParse: IntentParse; selected: NycPlace[] | null; budgetGuard: BudgetGuardAudit | null; reason?: string };
+export type ModelSelectionInspection = { intentParse: IntentParse; selected: NycPlace[] | null; budgetGuard: BudgetGuardAudit | null; itinerary?: Itinerary; reason?: string };
 
 /** Inspects a model selection; never substitutes a cheaper subset on the model's behalf. */
-export function inspectModelSelection(request: PlanRequest, selectedIds: string[], candidates: CandidateResult): ModelSelectionInspection {
+export function inspectModelSelection(request: PlanRequest, selectedIds: string[], candidates: CandidateResult, aiReasons?: Record<string, string>): ModelSelectionInspection {
   if (candidates.insufficiencyReason) return { intentParse: candidates.intentParse, selected: null, budgetGuard: null, reason: candidates.insufficiencyReason };
   const policy = candidates.stopCountPolicy;
   if (selectedIds.length < policy.minStops || selectedIds.length > policy.maxStops || new Set(selectedIds).size !== selectedIds.length)
@@ -576,16 +578,16 @@ export function inspectModelSelection(request: PlanRequest, selectedIds: string[
   const budgetGuard = inspectSelectionBudget(request, places);
   if (!budgetGuard.valid)
     return { intentParse: candidates.intentParse, selected: places, budgetGuard, reason: budgetGuard.unknownPlaceIds.length ? "The selection includes a place whose price can't be shown to fit the budget." : "The selection's place spend plus static transport exceeds the total budget." };
-  const itinerary = buildItineraryFromSelection(request, places, "ai-structured-v2", candidates.intentParse);
+  const itinerary = buildItineraryFromSelection(request, places, "ai-structured-v2", candidates.intentParse, { aiReasons });
   const validation = validateItinerary(request, places, itinerary, policy);
   if (!validation.valid) return { intentParse: candidates.intentParse, selected: places, budgetGuard, reason: validation.reason };
-  return { intentParse: candidates.intentParse, selected: places, budgetGuard };
+  itinerary.status = "valid";
+  return { intentParse: candidates.intentParse, selected: places, budgetGuard, itinerary };
 }
 
 export function validateModelSelection(request: PlanRequest, selectedIds: string[], candidates: CandidateResult, aiReasons?: Record<string, string>) {
-  const inspection = inspectModelSelection(request, selectedIds, candidates);
-  if (inspection.reason || !inspection.selected) return { intentParse: inspection.intentParse, reason: inspection.reason ?? "The model selection failed deterministic validation.", budgetGuard: inspection.budgetGuard };
-  const itinerary = buildItineraryFromSelection(request, inspection.selected, "ai-structured-v2", inspection.intentParse, { aiReasons });
-  storeItinerary(itinerary);
-  return { intentParse: inspection.intentParse, itinerary, budgetGuard: inspection.budgetGuard };
+  const inspection = inspectModelSelection(request, selectedIds, candidates, aiReasons);
+  if (inspection.reason || !inspection.itinerary) return { intentParse: inspection.intentParse, reason: inspection.reason ?? "The model selection failed deterministic validation.", budgetGuard: inspection.budgetGuard };
+  storeItinerary(inspection.itinerary);
+  return { intentParse: inspection.intentParse, itinerary: inspection.itinerary, budgetGuard: inspection.budgetGuard };
 }
