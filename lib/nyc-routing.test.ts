@@ -213,3 +213,31 @@ void test("provider failure leaves an explicit route limitation", async () => {
     if (oldKey === undefined) delete process.env.GEOAPIFY_KEY; else process.env.GEOAPIFY_KEY = oldKey;
   }
 });
+
+
+void test("malformed provider geometry and negative metrics remain estimates", async () => {
+  const oldFetch = globalThis.fetch; const oldKey = process.env.GEOAPIFY_KEY;
+  process.env.GEOAPIFY_KEY = "test";
+  const points = [[-73.99, 40.75], [-73.98, 40.75]];
+  const validGeometry = { type: "LineString", coordinates: points };
+  const validProperties = { distance: 1000, time: 600 };
+  const malformed = [
+    { geometry: { type: "Polygon", coordinates: points }, properties: validProperties },
+    { geometry: { type: "LineString", coordinates: [points[0], [200, 40], points[1]] }, properties: validProperties },
+    { geometry: { type: "MultiLineString", coordinates: [[points[0]], [points[1]]] }, properties: validProperties },
+    { geometry: validGeometry, properties: { ...validProperties, time: -1 } },
+    { geometry: validGeometry, properties: { ...validProperties, distance: -1 } },
+  ];
+  try {
+    for (const feature of malformed) {
+      clearRoutingCache();
+      globalThis.fetch = async () => Response.json({ features: [feature] });
+      const routed = await validateItineraryRoute(itinerary(), request);
+      assert.equal(routed.routeSource, "estimate");
+      assert.match(routed.warnings.join(" "), /remain estimates/);
+    }
+  } finally {
+    globalThis.fetch = oldFetch;
+    if (oldKey === undefined) delete process.env.GEOAPIFY_KEY; else process.env.GEOAPIFY_KEY = oldKey;
+  }
+});
