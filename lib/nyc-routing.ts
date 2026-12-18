@@ -52,13 +52,23 @@ async function fetchLeg(from: [number, number], to: [number, number], mode: stri
     if (!response.ok) return null;
     const feature = ((await response.json()) as GeoapifyRoute).features?.[0];
     const geometry = feature?.geometry;
-    if (!geometry || typeof feature?.properties?.time !== "number" || typeof feature.properties.distance !== "number") return null;
+    const seconds = feature?.properties?.time;
+    const meters = feature?.properties?.distance;
+    if (!geometry || (geometry.type !== "LineString" && geometry.type !== "MultiLineString") ||
+        typeof seconds !== "number" || !Number.isFinite(seconds) || seconds < 0 ||
+        typeof meters !== "number" || !Number.isFinite(meters) || meters < 0) return null;
     const lines = (geometry.type === "MultiLineString" ? geometry.coordinates : [geometry.coordinates]) as number[][][];
+    const validPoint = (point: unknown): point is [number, number] =>
+      Array.isArray(point) && typeof point[0] === "number" && typeof point[1] === "number" &&
+      Number.isFinite(point[0]) && Number.isFinite(point[1]) &&
+      Math.abs(point[0]) <= 180 && Math.abs(point[1]) <= 90;
+    if (!Array.isArray(lines) || !lines.length || lines.some((line) =>
+      !Array.isArray(line) || line.length < 2 || !line.every(validPoint))) return null;
     const coordinates = lines.flat().map((point) => [point[0], point[1]] as [number, number]);
     const near = (actual: [number, number], expected: [number, number]) =>
       distanceKm({ longitude: actual[0], latitude: actual[1] }, { longitude: expected[0], latitude: expected[1] }) <= 0.3;
     if (coordinates.length < 2 || !near(coordinates[0], from) || !near(coordinates[coordinates.length - 1], to)) return null;
-    const leg = { coordinates, meters: feature.properties.distance, seconds: feature.properties.time };
+    const leg = { coordinates, meters, seconds };
     if (cache.size > 500) cache.delete(cache.keys().next().value as string);
     cache.set(cacheKey, leg);
     return leg;
