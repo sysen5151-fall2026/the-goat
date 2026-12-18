@@ -40,6 +40,7 @@ try {
   }
   await plan('W02 revised museum', { ...base, intentText: 'Chelsea museums #museums' });
   await plan('W08 impossible accessibility', { ...base, accessibility: true });
-} finally {
-  process.exit(0);
+} catch (error) {
+  console.error('Live API retest failed:', error instanceof Error ? error.message : String(error));
+  process.exitCode = 1;
 }
